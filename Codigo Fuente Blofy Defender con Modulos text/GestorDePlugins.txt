@@ -1,0 +1,119 @@
+// ========================================================
+// MÓDULO: GESTOR DE PLUGINS
+// ========================================================
+
+class GestorPlugins {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Gestor de Plugins';
+    this.activo = false;
+    this.configuracion = sistema.configuracion.plugins;
+    
+    // Directorios y rutas
+    this.directorio = `${sistema.configuracion.general.directorioDatos}/plugins`;
+    
+    // Estado del módulo
+    this.pluginsCargados = new Map();
+    this.pluginsDisponibles = new Map();
+  }
+  
+  async inicializar() {
+    if (!this.configuracion.habilitado) {
+      logger.info(`${this.nombre} no está habilitado en la configuración`);
+      return false;
+    }
+    
+    try {
+      // Crear directorio si no existe
+      if (!fs.existsSync(this.directorio)) {
+        fs.mkdirSync(this.directorio, { recursive: true });
+      }
+      
+      // Escanear plugins disponibles
+      await this.escanearPluginsDisponibles();
+      
+      // Cargar plugins activos
+      if (this.configuracion.pluginsActivos && this.configuracion.pluginsActivos.length > 0) {
+        for (const pluginId of this.configuracion.pluginsActivos) {
+          await this.cargarPlugin(pluginId);
+        }
+      }
+      
+      this.activo = true;
+      logger.info(`${this.nombre} inicializado correctamente. Plugins cargados: ${this.pluginsCargados.size}`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}: ${error}`);
+      return false;
+    }
+  }
+  
+  async escanearPluginsDisponibles() {
+    try {
+      logger.info("Escaneando plugins disponibles");
+      
+      // En una implementación real, leeríamos los directorios de plugins
+      // y cargaríamos la información de cada uno
+      
+      // Para este ejemplo, simulamos plugins disponibles
+      this.pluginsDisponibles.clear();
+      
+      // Plugin 1: Filtro de contenido
+      this.pluginsDisponibles.set("content_filter", {
+        id: "content_filter",
+        nombre: "Filtro de Contenido",
+        version: "1.0.2",
+        autor: "Blofy Security Team",
+        descripcion: "Filtra contenido potencialmente peligroso en documentos y sitios web",
+        ruta: `${this.directorio}/content_filter`,
+        dependencias: [],
+        configuracion: {
+          nivelFiltrado: "medio"
+        }
+      });
+      
+      // Plugin 2: Análisis de tráfico web
+      this.pluginsDisponibles.set("web_traffic_analyzer", {
+        id: "web_traffic_analyzer",
+        nombre: "Analizador de Tráfico Web",
+        version: "0.9.5",
+        autor: "Blofy Network Team",
+        descripcion: "Analiza el tráfico web en busca de comportamientos sospechosos",
+        ruta: `${this.directorio}/web_traffic_analyzer`,
+        dependencias: ["monitor_red"],
+        configuracion: {
+          monitoreoPuertos: [80, 443],
+          registrarNavegacion: false
+        }
+      });
+      
+      // Plugin 3: Respaldo local
+      this.pluginsDisponibles.set("local_backup", {
+        id: "local_backup",
+        nombre: "Respaldo Local",
+        version: "1.1.0",
+        autor: "Blofy Data Team",
+        descripcion: "Crea respaldos locales periódicos de la bóveda y configuración",
+        ruta: `${this.directorio}/local_backup`,
+        dependencias: [],
+        configuracion: {
+          intervaloRespaldo: 86400, // 24 horas
+          directorioRespaldo: "./backups",
+          compresion: true
+        }
+      });
+      
+      logger.info(`Plugins disponibles encontrados: ${this.pluginsDisponibles.size}`);
+      
+      return {
+        exito: true,
+        plugins: Array.from(this.pluginsDisponibles.values())
+      };
+    } catch (error) {
+      logger.error(`Error al escanear plugins disponibles: ${error}`);
+      return {
+        exito: false,
+
+// Exportar la clase
+module.exports = GestorDePlugins;

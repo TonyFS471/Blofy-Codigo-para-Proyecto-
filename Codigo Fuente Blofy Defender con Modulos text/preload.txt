@@ -1,0 +1,18 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+// Exponer funciones seguras al proceso de renderizado
+contextBridge.exposeInMainWorld('electronAPI', {
+  // Operaciones a nivel de sistema
+  systemOperation: (operation, params) => ipcRenderer.invoke('system-operation', operation, params),
+  
+  // Información del sistema
+  getSystemInfo: () => {
+    return {
+      platform: process.platform,
+      arch: process.arch,
+      version: process.version,
+      versions: process.versions,
+      env: process.env.NODE_ENV || 'production'
+    };
+  }
+});

@@ -1,0 +1,202 @@
+/ ========================================================
+// MÓDULO: GESTOR DE ACTUALIZACIONES
+// ========================================================
+
+class GestorActualizaciones {
+  constructor() {
+    this.nombre = 'Gestor de Actualizaciones';
+    this.activo = false;
+    this.actualizacionesPendientes = [];
+    this.historialActualizaciones = [];
+    this.ultimaVerificacion = null;
+    this.configuracion = {
+      automatico: true,
+      periodicidad: 'diario', // diario, semanal, mensual
+      horaVerificacion: '04:00', // 4 AM
+      actualizarDependencias: true,
+      backupPrevio: true
+    };
+  }
+  
+  inicializar() {
+    this.activo = true;
+    console.log(`${this.nombre} inicializado`);
+    
+    // Verificar actualizaciones al inicio
+    this.verificarActualizaciones();
+    
+    return true;
+  }
+  
+  verificarActualizaciones() {
+    return new Promise((resolve, reject) => {
+      if (!this.activo) {
+        reject(new Error('El gestor no está activo'));
+        return;
+      }
+      
+      console.log('Verificando actualizaciones disponibles...');
+      
+      // Simulación de verificación
+      setTimeout(() => {
+        // Generar actualizaciones simuladas
+        this.simularActualizaciones();
+        
+        // Actualizar última verificación
+        this.ultimaVerificacion = new Date().toISOString();
+        
+        console.log(`Verificación completada. Se encontraron ${this.actualizacionesPendientes.length} actualizaciones disponibles.`);
+        
+        // Notificar actualizaciones importantes
+        this.notificarActualizacionesImportantes();
+        
+        resolve({
+          timestamp: this.ultimaVerificacion,
+          actualizaciones: this.actualizacionesPendientes.length,
+          criticas: this.actualizacionesPendientes.filter(a => a.prioridad === 'crítica').length,
+          seguridad: this.actualizacionesPendientes.filter(a => a.tipo === 'seguridad').length
+        });
+        
+        // Instalar automáticamente si está configurado
+        if (this.configuracion.automatico) {
+          this.instalarActualizacionesAutomaticas();
+        }
+      }, 3000);
+    });
+  }
+  
+  simularActualizaciones() {
+    // Mantener actualizaciones pendientes existentes que no hayan sido instaladas
+    const actualizacionesExistentes = this.actualizacionesPendientes;
+    
+    // Resetear lista de actualizaciones pendientes
+    this.actualizacionesPendientes = [];
+    
+    // Tipos de componentes para actualizaciones
+    const tiposComponentes = [
+      'Sistema operativo',
+      'Kernel',
+      'Biblioteca de seguridad',
+      'Servidor web',
+      'Base de datos',
+      'Framework',
+      'Lenguaje de programación',
+      'Interfaz de usuario',
+      'Plugin',
+      'API cliente'
+    ];
+    
+    // Tipos de actualizaciones
+    const tiposActualizaciones = [
+      'seguridad',
+      'funcionalidad',
+      'rendimiento',
+      'compatibilidad'
+    ];
+    
+    // Prioridades
+    const prioridades = [
+      'baja',
+      'media',
+      'alta',
+      'crítica'
+    ];
+    
+    // Añadir actualizaciones existentes que siguen pendientes
+    for (const actualizacion of actualizacionesExistentes) {
+      if (actualizacion.estado === 'pendiente') {
+        this.actualizacionesPendientes.push(actualizacion);
+      }
+    }
+    
+    // Simular nuevas actualizaciones (entre 0 y 5)
+    const numNuevasActualizaciones = Math.floor(Math.random() * 6);
+    
+    for (let i = 0; i < numNuevasActualizaciones; i++) {
+      const tipoComponente = tiposComponentes[Math.floor(Math.random() * tiposComponentes.length)];
+      const tipoActualizacion = tiposActualizaciones[Math.floor(Math.random() * tiposActualizaciones.length)];
+      let prioridad = prioridades[Math.floor(Math.random() * prioridades.length)];
+      
+      // Las actualizaciones de seguridad tienen más probabilidad de ser críticas o altas
+      if (tipoActualizacion === 'seguridad') {
+        prioridad = Math.random() < 0.7 ? 
+          (Math.random() < 0.5 ? 'crítica' : 'alta') : 
+          prioridad;
+      }
+      
+      // Versiones
+      const versionActual = `${Math.floor(Math.random() * 10)}.${Math.floor(Math.random() * 10)}.${Math.floor(Math.random() * 10)}`;
+      const versionNueva = `${Math.floor(Math.random() * 10)}.${Math.floor(Math.random() * 10)}.${Math.floor(Math.random() * 10)}`;
+      
+      const nuevaActualizacion = {
+        id: `update-${Date.now()}-${i}`,
+        componente: tipoComponente,
+        nombreComponente: `${tipoComponente.toLowerCase().replace(' ', '-')}-${Math.floor(Math.random() * 100)}`,
+        tipo: tipoActualizacion,
+        versionActual,
+        versionNueva,
+        prioridad,
+        fechaDeteccion: new Date().toISOString(),
+        descripcion: `Actualización de ${tipoActualizacion} para ${tipoComponente}`,
+        cambios: [
+          `Mejora en ${Math.random() < 0.5 ? 'rendimiento' : 'seguridad'}`,
+          `Corrección de error en ${Math.random() < 0.5 ? 'interfaz' : 'backend'}`,
+          `Compatibilidad con nuevos ${Math.random() < 0.5 ? 'dispositivos' : 'sistemas'}`
+        ],
+        estado: 'pendiente',
+        tamano: `${Math.floor(Math.random() * 500) + 10}MB`,
+        requiereReinicio: Math.random() < 0.3
+      };
+      
+      this.actualizacionesPendientes.push(nuevaActualizacion);
+      
+      console.log(`Nueva actualización disponible: ${nuevaActualizacion.nombreComponente} (${nuevaActualizacion.versionActual} -> ${nuevaActualizacion.versionNueva})`);
+    }
+  }
+  
+  notificarActualizacionesImportantes() {
+    const actualizacionesImportantes = this.actualizacionesPendientes.filter(
+      a => a.prioridad === 'crítica' || (a.prioridad === 'alta' && a.tipo === 'seguridad')
+    );
+    
+    if (actualizacionesImportantes.length === 0) {
+      return;
+    }
+    
+    console.log(`¡ATENCIÓN! Hay ${actualizacionesImportantes.length} actualizaciones importantes pendientes.`);
+    
+    // Notificar a través del eventBus
+    if (BlofyDefender.eventBus) {
+      BlofyDefender.eventBus.publicar('actualizacion:disponible', {
+        cantidad: actualizacionesImportantes.length,
+        criticas: actualizacionesImportantes.filter(a => a.prioridad === 'crítica').length,
+        seguridad: actualizacionesImportantes.filter(a => a.tipo === 'seguridad').length,
+        detalles: actualizacionesImportantes.map(a => `${a.nombreComponente} (${a.versionNueva})`).join(', ')
+      });
+    }
+  }
+  
+  instalarActualizacionesAutomaticas() {
+    const actualizacionesAutomaticas = this.actualizacionesPendientes.filter(a => 
+      (a.prioridad === 'crítica' || a.tipo === 'seguridad') && !a.requiereReinicio
+    );
+    
+    if (actualizacionesAutomaticas.length === 0) {
+      console.log('No hay actualizaciones para instalar automáticamente');
+      return;
+    }
+    
+    console.log(`Instalando automáticamente ${actualizacionesAutomaticas.length} actualizaciones importantes...`);
+    
+    // Proceso simulado de instalación
+    for (const actualizacion of actualizacionesAutomaticas) {
+      this.instalarActualizacion(actualizacion.id);
+    }
+  }
+  
+  instalarActualizacion(id) {
+    const actualizacion = this.actualizacionesPendientes.find(a => a.id === id)
+
+// Exportar la clase
+module.exports = GestordeActualizacioes;
+

@@ -1,0 +1,457 @@
+// ========================================================
+// MÓDULO: CAPTURA DE INTRUSOS
+// ========================================================
+
+class CapturaIntrusos {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Captura de Intrusos';
+    this.activo = false;
+    this.configuracion = sistema.configuracion.capturaIntrusos;
+    
+    // Directorios y rutas
+    this.directorio = `${sistema.configuracion.general.directorioDatos}/capturas`;
+    this.registroEventos = `${this.directorio}/eventos.json`;
+    
+    // Estado del módulo
+    this.eventos = [];
+    this.ultimaCaptura = null;
+  }
+  
+  async inicializar() {
+    if (!this.configuracion.habilitado) {
+      logger.info(`${this.nombre} no está habilitado en la configuración`);
+      return false;
+    }
+    
+    try {
+      // Crear directorio si no existe
+      if (!fs.existsSync(this.directorio)) {
+        fs.mkdirSync(this.directorio, { recursive: true });
+      }
+      
+      // Cargar eventos anteriores si existen
+      if (fs.existsSync(this.registroEventos)) {
+        this.eventos = JSON.parse(fs.readFileSync(this.registroEventos, 'utf8'));
+        logger.info(`Eventos de intrusión cargados: ${this.eventos.length}`);
+      }
+      
+      // Programar limpieza periódica
+      this.programarLimpiezaEventos();
+      
+      this.activo = true;
+      logger.info(`${this.nombre} inicializado correctamente`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}: ${error}`);
+      return false;
+    }
+  }
+  
+  programarLimpiezaEventos() {
+    // Programar limpieza diaria de eventos antiguos
+    setInterval(() => {
+      this.limpiarEventosAntiguos();
+    }, 24 * 60 * 60 * 1000); // Cada 24 horas
+  }
+  
+  async capturarEvento(tipo, detalles = {}) {
+    if (!this.activo) {
+      return {
+        exito: false,
+        mensaje: "Módulo no activo"
+      };
+    }
+    
+    try {
+      logger.warning(`Capturando evento de intrusión: ${tipo}`);
+      
+      // Generar ID único para el evento
+      const id = `intrusion_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      
+      // Crear evento base
+      const evento = {
+        id,
+        tipo,
+        timestamp: new Date().toISOString(),
+        usuario: this.sistema.estado.usuarioActual || "desconocido",
+        detalles
+      };
+      
+      // Capturar imagen si está configurado
+      if (this.configuracion.capturarImagen) {
+        const rutaImagen = await this.capturarImagen(id);
+        if (rutaImagen) {
+          evento.imagenCapturada = rutaImagen;
+        }
+      }
+      
+      // Capturar pantalla si está configurado
+      if (this.configuracion.capturarPantalla) {
+        const rutaPantalla = await this.capturarPantalla(id);
+        if (rutaPantalla) {
+          evento.pantallaCapturada = rutaPantalla;
+        }
+      }
+      
+      // Registrar keylogger si está configurado (consideraciones legales)
+      if (this.configuracion.registroTeclas) {
+        // Esta funcionalidad tendría importantes consideraciones legales y éticas
+        // En una implementación real, debería estar bien documentado y con consentimiento explícito
+        logger.debug("Registro de teclas iniciado temporalmente");
+        evento.registroTeclas = true;
+      }
+      
+      // Enviar notificación si está configurado
+      if (this.configuracion.notificacionIntruso) {
+        this.enviarNotificacion(evento);
+      }
+      
+      // Agregar a lista de eventos
+      this.eventos.push(evento);
+      
+      // Guardar eventos
+      this.guardarEventos();
+      
+      this.ultimaCaptura = new Date().toISOString();
+      
+      logger.info(`Evento de intrusión capturado: ${id}`);
+      
+      return {
+        exito: true,
+        mensaje: "Evento capturado correctamente",
+        id
+      };
+    } catch (error) {
+      logger.error(`Error al capturar evento: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  async capturarImagen(id) {
+    try {
+      // En una implementación real, aquí usaríamos la cámara del dispositivo
+      // Para este ejemplo, simulamos la captura
+      
+      logger.info("Capturando imagen de intruso...");
+      
+      // Simular tiempo de captura
+      await new Promise(resolve => setTimeout(resolve, 500));
+      
+      // Generar nombre de archivo
+      const rutaImagen = `${this.directorio}/${id}_imagen.jpg`;
+      
+      // Simular guardado de imagen
+      fs.writeFileSync(rutaImagen, "IMAGEN_SIMULADA");
+      
+      logger.info(`Imagen capturada: ${rutaImagen}`);
+      
+      return rutaImagen;
+    } catch (error) {
+      logger.error(`Error al capturar imagen: ${error}`);
+      return null;
+    }
+  }
+  
+  async capturarPantalla(id) {
+    try {
+      // En una implementación real, aquí capturaríamos la pantalla
+      // Para este ejemplo, simulamos la captura
+      
+      logger.info("Capturando pantalla...");
+      
+      // Simular tiempo de captura
+      await new Promise(resolve => setTimeout(resolve, 300));
+      
+      // Generar nombre de archivo
+      const rutaPantalla = `${this.directorio}/${id}_pantalla.png`;
+      
+      // Simular guardado de imagen
+      fs.writeFileSync(rutaPantalla, "CAPTURA_PANTALLA_SIMULADA");
+      
+      logger.info(`Pantalla capturada: ${rutaPantalla}`);
+      
+      return rutaPantalla;
+    } catch (error) {
+      logger.error(`Error al capturar pantalla: ${error}`);
+      return null;
+    }
+  }
+  
+  enviarNotificacion(evento) {
+    try {
+      logger.info("Enviando notificación de intrusión");
+      
+      // En una implementación real, aquí enviaríamos email, SMS, etc.
+      // Para este ejemplo, solo generamos mensaje de log
+      
+      // Verificar si hay email configurado
+      if (this.configuracion.emailAlerta) {
+        logger.info(`Se enviaría alerta por email a: ${this.configuracion.emailAlerta}`);
+      }
+      
+      // Notificar al sistema principal
+      this.sistema.notificarEvento("intrusion_detectada", {
+        id: evento.id,
+        tipo: evento.tipo,
+        timestamp: evento.timestamp
+      });
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al enviar notificación: ${error}`);
+      return false;
+    }
+  }
+  
+  guardarEventos() {
+    try {
+      // Guardar lista de eventos
+      fs.writeFileSync(this.registroEventos, JSON.stringify(this.eventos, null, 2));
+      return true;
+    } catch (error) {
+      logger.error(`Error al guardar eventos: ${error}`);
+      return false;
+    }
+  }
+  
+  obtenerEventos(filtro = {}) {
+    try {
+      // Filtrar eventos según criterios
+      let eventosResultado = [...this.eventos];
+      
+      if (filtro.tipo) {
+        eventosResultado = eventosResultado.filter(e => e.tipo === filtro.tipo);
+      }
+      
+      if (filtro.fechaInicio) {
+        const fechaInicio = new Date(filtro.fechaInicio);
+        eventosResultado = eventosResultado.filter(e => new Date(e.timestamp) >= fechaInicio);
+      }
+      
+      if (filtro.fechaFin) {
+        const fechaFin = new Date(filtro.fechaFin);
+        eventosResultado = eventosResultado.filter(e => new Date(e.timestamp) <= fechaFin);
+      }
+      
+      if (filtro.usuario) {
+        eventosResultado = eventosResultado.filter(e => e.usuario === filtro.usuario);
+      }
+      
+      // Ordenar por fecha (más recientes primero)
+      eventosResultado.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      
+      // Limitar resultados si se especifica
+      if (filtro.limite && filtro.limite > 0) {
+        eventosResultado = eventosResultado.slice(0, filtro.limite);
+      }
+      
+      return {
+        exito: true,
+        eventos: eventosResultado
+      };
+    } catch (error) {
+      logger.error(`Error al obtener eventos: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`,
+        eventos: []
+      };
+    }
+  }
+  
+  eliminarEvento(id) {
+    try {
+      // Buscar evento
+      const indice = this.eventos.findIndex(e => e.id === id);
+      
+      if (indice === -1) {
+        return {
+          exito: false,
+          mensaje: "Evento no encontrado"
+        };
+      }
+      
+      // Obtener evento para eliminar archivos asociados
+      const evento = this.eventos[indice];
+      
+      // Eliminar archivos asociados
+      if (evento.imagenCapturada && fs.existsSync(evento.imagenCapturada)) {
+        fs.unlinkSync(evento.imagenCapturada);
+      }
+      
+      if (evento.pantallaCapturada && fs.existsSync(evento.pantallaCapturada)) {
+        fs.unlinkSync(evento.pantallaCapturada);
+      }
+      
+      // Eliminar de la lista
+      this.eventos.splice(indice, 1);
+      
+      // Guardar cambios
+      this.guardarEventos();
+      
+      logger.info(`Evento de intrusión eliminado: ${id}`);
+      
+      return {
+        exito: true,
+        mensaje: "Evento eliminado correctamente"
+      };
+    } catch (error) {
+      logger.error(`Error al eliminar evento: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  limpiarEventosAntiguos() {
+    try {
+      if (!this.configuracion.guardarEventos) {
+        // Si no está configurado para guardar eventos, eliminar todos
+        this.limpiarTodosLosEventos();
+        return {
+          exito: true,
+          mensaje: "Todos los eventos eliminados (almacenamiento desactivado)"
+        };
+      }
+      
+      // Calcular fecha límite
+      const tiempoRetencion = this.configuracion.tiempoRetencion * 24 * 60 * 60 * 1000; // días a ms
+      const fechaLimite = new Date(Date.now() - tiempoRetencion);
+      
+      // Filtrar eventos antiguos
+      const eventosAntiguos = this.eventos.filter(e => new Date(e.timestamp) < fechaLimite);
+      
+      if (eventosAntiguos.length === 0) {
+        return {
+          exito: true,
+          mensaje: "No hay eventos antiguos para eliminar"
+        };
+      }
+      
+      // Eliminar archivos asociados
+      for (const evento of eventosAntiguos) {
+        if (evento.imagenCapturada && fs.existsSync(evento.imagenCapturada)) {
+          fs.unlinkSync(evento.imagenCapturada);
+        }
+        
+        if (evento.pantallaCapturada && fs.existsSync(evento.pantallaCapturada)) {
+          fs.unlinkSync(evento.pantallaCapturada);
+        }
+      }
+      
+      // Filtrar eventos a mantener
+      this.eventos = this.eventos.filter(e => new Date(e.timestamp) >= fechaLimite);
+      
+      // Guardar cambios
+      this.guardarEventos();
+      
+      logger.info(`Eventos antiguos eliminados: ${eventosAntiguos.length}`);
+      
+      return {
+        exito: true,
+        mensaje: `${eventosAntiguos.length} eventos antiguos eliminados`
+      };
+    } catch (error) {
+      logger.error(`Error al limpiar eventos antiguos: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  limpiarTodosLosEventos() {
+    try {
+      // Eliminar archivos asociados
+      for (const evento of this.eventos) {
+        if (evento.imagenCapturada && fs.existsSync(evento.imagenCapturada)) {
+          fs.unlinkSync(evento.imagenCapturada);
+        }
+        
+        if (evento.pantallaCapturada && fs.existsSync(evento.pantallaCapturada)) {
+          fs.unlinkSync(evento.pantallaCapturada);
+        }
+      }
+      
+      // Vaciar lista
+      this.eventos = [];
+      
+      // Guardar cambios
+      this.guardarEventos();
+      
+      logger.info("Todos los eventos de intrusión eliminados");
+      
+      return {
+        exito: true,
+        mensaje: "Todos los eventos eliminados correctamente"
+      };
+    } catch (error) {
+      logger.error(`Error al limpiar todos los eventos: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  obtenerEstadisticas() {
+    // Contar eventos por tipo
+    const contadorTipos = {};
+    for (const evento of this.eventos) {
+      contadorTipos[evento.tipo] = (contadorTipos[evento.tipo] || 0) + 1;
+    }
+    
+    // Calcular distribución por día (últimos 7 días)
+    const hoy = new Date();
+    const ultimosSieteDias = {};
+    
+    for (let i = 0; i < 7; i++) {
+      const fecha = new Date(hoy);
+      fecha.setDate(hoy.getDate() - i);
+      const fechaStr = fecha.toISOString().split('T')[0];
+      ultimosSieteDias[fechaStr] = 0;
+    }
+    
+    for (const evento of this.eventos) {
+      const fechaEvento = new Date(evento.timestamp).toISOString().split('T')[0];
+      if (ultimosSieteDias.hasOwnProperty(fechaEvento)) {
+        ultimosSieteDias[fechaEvento]++;
+      }
+    }
+    
+    return {
+      totalEventos: this.eventos.length,
+      porTipo: contadorTipos,
+      ultimosSieteDias,
+      ultimaCaptura: this.ultimaCaptura
+    };
+  }
+  
+  async cerrar() {
+    if (!this.activo) {
+      return true;
+    }
+    
+    try {
+      // Guardar eventos
+      this.guardarEventos();
+      
+      this.activo = false;
+      logger.info(`${this.nombre} cerrado correctamente`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al cerrar ${this.nombre}: ${error}`);
+      return false;
+    }
+  }
+}
+
+// Exportar la clase
+module.exports = CapturaDeIntrusos;

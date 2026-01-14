@@ -1,0 +1,358 @@
+// ========================================================
+// MÓDULO: CONTROL REMOTO
+// ========================================================
+
+class ControlRemoto {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Control Remoto';
+    this.activo = false;
+    this.configuracion = sistema.configuracion.controlRemoto;
+    
+    // Estado del módulo
+    this.servidor = null;
+    this.sesionesActivas = new Map();
+    this.ultimaConexion = null;
+    this.estadoServidor = "detenido";
+  }
+  
+  async inicializar() {
+    if (!this.configuracion.habilitado) {
+      logger.info(`${this.nombre} no está habilitado en la configuración`);
+      return false;
+    }
+    
+    try {
+      // Iniciar servidor
+      const inicioServidor = await this.iniciarServidor();
+      
+      if (!inicioServidor.exito) {
+        logger.error(`Error al iniciar servidor de control remoto: ${inicioServidor.mensaje}`);
+        return false;
+      }
+      
+      this.activo = true;
+      logger.info(`${this.nombre} inicializado correctamente en puerto ${this.configuracion.puertoServidor}`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}: ${error}`);
+      return false;
+    }
+  }
+  
+  async iniciarServidor() {
+    try {
+      // En una implementación real, iniciaríamos un servidor HTTP/WebSocket
+      // para permitir conexiones remotas
+      
+      logger.info(`Iniciando servidor de control remoto en puerto ${this.configuracion.puertoServidor}`);
+      
+      // Simular inicio de servidor
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      
+      // Simular si el puerto está disponible
+      const puertoDisponible = Math.random() < 0.9; // 90% de éxito
+      
+      if (!puertoDisponible) {
+        return {
+          exito: false,
+          mensaje: `El puerto ${this.configuracion.puertoServidor} no está disponible`
+        };
+      }
+      
+      this.estadoServidor = "activo";
+      
+      logger.info(`Servidor de control remoto iniciado en puerto ${this.configuracion.puertoServidor}`);
+      
+      return {
+        exito: true,
+        mensaje: `Servidor iniciado en puerto ${this.configuracion.puertoServidor}`
+      };
+    } catch (error) {
+      logger.error(`Error al iniciar servidor: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  detenerServidor() {
+    try {
+      if (this.estadoServidor !== "activo") {
+        return {
+          exito: false,
+          mensaje: `El servidor no está activo (estado: ${this.estadoServidor})`
+        };
+      }
+      
+      logger.info("Deteniendo servidor de control remoto");
+      
+      // Cerrar todas las sesiones activas
+      for (const [id, sesion] of this.sesionesActivas.entries()) {
+        this.cerrarSesion(id, "servidor_detenido");
+      }
+      
+      this.estadoServidor = "detenido";
+      
+      logger.info("Servidor de control remoto detenido");
+      
+      return {
+        exito: true,
+        mensaje: "Servidor detenido correctamente"
+      };
+    } catch (error) {
+      logger.error(`Error al detener servidor: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  manejarConexion(ip, datos) {
+    try {
+      // En una implementación real, esta función sería llamada cuando
+      // se recibe una nueva conexión desde un cliente remoto
+      
+      logger.info(`Nueva conexión remota desde ${ip}`);
+      
+      // Generar ID de sesión
+      const idSesion = `session_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      
+      // Verificar credenciales
+      const credencialesValidas = this.verificarCredenciales(datos);
+      
+      if (!credencialesValidas) {
+        logger.warning(`Intento de conexión con credenciales inválidas desde ${ip}`);
+        
+        // Notificar intento sospechoso
+        this.sistema.notificarEvento("intento_sospechoso", {
+          tipo: "conexion_remota_fallida",
+          ip,
+          timestamp: new Date().toISOString()
+        });
+        
+        return {
+          exito: false,
+          mensaje: "Credenciales inválidas"
+        };
+      }
+      
+      // Crear sesión
+      const sesion = {
+        id: idSesion,
+        ip,
+        inicio: new Date().toISOString(),
+        ultimaActividad: new Date().toISOString(),
+        usuario: datos.usuario,
+        tipoConexion: datos.tipo || "control"
+      };
+      
+      // Registrar sesión
+      this.sesionesActivas.set(idSesion, sesion);
+      
+      // Actualizar estadísticas
+      this.ultimaConexion = new Date().toISOString();
+      
+      logger.info(`Sesión remota iniciada: ${idSesion} (Usuario: ${datos.usuario})`);
+      
+      // Programar finalización automática
+      setTimeout(() => {
+        if (this.sesionesActivas.has(idSesion)) {
+          this.cerrarSesion(idSesion, "timeout");
+        }
+      }, this.configuracion.limiteSesion * 1000);
+      
+      return {
+        exito: true,
+        mensaje: "Sesión iniciada correctamente",
+        sesionId: idSesion
+      };
+    } catch (error) {
+      logger.error(`Error al manejar conexión: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  verificarCredenciales(datos) {
+    // En una implementación real, verificaríamos las credenciales del usuario
+    // y posiblemente requeriríamos autenticación de doble factor
+    
+    if (!datos || !datos.usuario || !datos.token) {
+      return false;
+    }
+    
+    // Verificar doble factor si está configurado
+    if (this.configuracion.requiereAutenticacionDoble && !datos.segundoFactor) {
+      return false;
+    }
+    
+    // Para este ejemplo, simulamos verificación
+    return Math.random() < 0.8; // 80% de éxito
+  }
+  
+  procesarComando(sesionId, comando) {
+    try {
+      // Verificar que la sesión existe
+      if (!this.sesionesActivas.has(sesionId)) {
+        return {
+          exito: false,
+          mensaje: "Sesión inválida o expirada"
+        };
+      }
+      
+      // Obtener sesión
+      const sesion = this.sesionesActivas.get(sesionId);
+      
+      // Actualizar última actividad
+      sesion.ultimaActividad = new Date().toISOString();
+      this.sesionesActivas.set(sesionId, sesion);
+      
+      // Registrar comando si está configurado
+      if (this.configuracion.registroActividad) {
+        this.registrarActividad(sesionId, comando);
+      }
+      
+      logger.info(`Comando recibido de sesión ${sesionId}: ${comando.tipo}`);
+      
+      // Procesar según tipo de comando
+      switch (comando.tipo) {
+        case "obtener_estado":
+          return {
+            exito: true,
+            datos: this.sistema.obtenerEstadoSistema()
+          };
+          
+        case "bloquear_sistema":
+          if (!this.configuracion.permitirBloqueoRemoto) {
+            return {
+              exito: false,
+              mensaje: "Bloqueo remoto no permitido en la configuración"
+            };
+          }
+          
+          this.sistema.bloquearSistema("remoto");
+          return {
+            exito: true,
+            mensaje: "Sistema bloqueado remotamente"
+          };
+          
+        case "borrar_datos":
+          if (!this.configuracion.permitirBorradoRemoto) {
+            return {
+              exito: false,
+              mensaje: "Borrado remoto no permitido en la configuración"
+            };
+          }
+          
+          // Implementar borrado remoto aquí
+          // (extremadamente peligroso, requiere confirmaciones adicionales)
+          
+          return {
+            exito: false,
+            mensaje: "Función de borrado remoto no implementada"
+          };
+          
+        default:
+          return {
+            exito: false,
+            mensaje: `Comando desconocido: ${comando.tipo}`
+          };
+      }
+    } catch (error) {
+      logger.error(`Error al procesar comando: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  registrarActividad(sesionId, comando) {
+    try {
+      // En una implementación real, registraríamos la actividad en un log
+      // para auditoría y seguridad
+      
+      const sesion = this.sesionesActivas.get(sesionId);
+      
+      const actividad = {
+        sesionId,
+        usuario: sesion.usuario,
+        ip: sesion.ip,
+        comando: comando.tipo,
+        timestamp: new Date().toISOString(),
+        parametros: comando.parametros ? JSON.stringify(comando.parametros) : null
+      };
+      
+      logger.debug(`Actividad remota registrada: ${actividad.comando} (${actividad.usuario})`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al registrar actividad: ${error}`);
+      return false;
+    }
+  }
+  
+  cerrarSesion(sesionId, motivo = "manual") {
+    try {
+      // Verificar que la sesión existe
+      if (!this.sesionesActivas.has(sesionId)) {
+        return {
+          exito: false,
+          mensaje: "Sesión inválida o ya cerrada"
+        };
+      }
+      
+      // Obtener sesión
+      const sesion = this.sesionesActivas.get(sesionId);
+      
+      logger.info(`Cerrando sesión remota ${sesionId} (motivo: ${motivo})`);
+      
+      // Eliminar sesión
+      this.sesionesActivas.delete(sesionId);
+      
+      return {
+        exito: true,
+        mensaje: `Sesión cerrada correctamente (motivo: ${motivo})`
+      };
+    } catch (error) {
+      logger.error(`Error al cerrar sesión: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      activo: this.activo,
+      estadoServidor: this.estadoServidor,
+      puerto: this.configuracion.puertoServidor,
+      sesionesActivas: this.sesionesActivas.size,
+      ultimaConexion: this.ultimaConexion,
+      bloqueoRemotoPermitido: this.configuracion.permitirBloqueoRemoto,
+      borradoRemotoPermitido: this.configuracion.permitirBorradoRemoto
+    };
+  }
+  
+  async cerrar() {
+    // Detener servidor
+    if (this.estadoServidor === "activo") {
+      await this.detenerServidor();
+    }
+    
+    this.activo = false;
+    logger.info(`${this.nombre} cerrado correctamente`);
+    
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = ControlRemoto;

@@ -1,0 +1,174 @@
+const { app, BrowserWindow, ipcMain } = require('electron');
+const path = require('path');
+const { exec } = require('child_process');
+const fs = require('fs');
+
+// Intentamos importar systeminformation, si está instalado
+let si;
+try {
+  si = require('systeminformation');
+} catch (error) {
+  console.error('No se pudo cargar systeminformation:', error.message);
+}
+
+let mainWindow;
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1100,
+    height: 800,
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false
+    },
+    show: false
+  });
+
+  mainWindow.loadFile(path.join(__dirname, 'src/index.html'));
+  
+  // Establecer una política de seguridad adecuada
+  mainWindow.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': ["default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com"]
+      }
+    });
+  });
+  
+  // Mostrar ventana solo cuando esté lista para evitar parpadeo
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+  });
+  
+  // Para desarrollo, puedes descomentar esta línea
+  mainWindow.webContents.openDevTools();
+}
+
+// Iniciar cuando la app esté lista
+app.whenReady().then(() => {
+  createWindow();
+  
+  // Ejecutar escaneo de seguridad
+  ipcMain.handle('run-security-scan', async () => {
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        // Simulación de escaneo
+        resolve({
+          malwareDetected: 0,
+          vulnerabilities: [
+            { severity: 'medium', name: 'CVE-2023-1234', description: 'Puerto 445 abierto' }
+          ],
+          portsScanned: 1024,
+          filesScanned: 256,
+          securityScore: 85
+        });
+      }, 3000);
+    });
+  });  
+
+  // Obtener información del sistema
+  ipcMain.handle('get-system-info', async () => {
+    try {
+      if (si) {
+        const [cpu, mem, os, net] = await Promise.all([
+          si.cpu(),
+          si.mem(),
+          si.osInfo(),
+          si.networkInterfaces()
+        ]);
+        return { cpu, mem, os, net };
+      } else {
+        // Información simulada si systeminformation no está disponible
+        return {
+          cpu: { manufacturer: 'Simulado', brand: 'CPU', speed: 3.2 },
+          mem: { total: 8589934592, available: 4294967296 }, // 8GB total, 4GB disponible
+          os: { platform: 'win32', release: '10.0.19042', arch: 'x64' },
+          net: [{ 
+            operstate: 'up', 
+            internal: false, 
+            ip4: '192.168.1.100'
+          }]
+        };
+      }
+    } catch (error) {
+      console.error('Error al obtener información del sistema:', error);
+      return { error: 'No se pudo obtener información del sistema' };
+    }
+  });
+  
+  // Verificar el firewall real del sistema
+  ipcMain.handle('check-firewall', async () => {
+    return new Promise((resolve) => {
+      if (process.platform === 'win32') {
+        exec('netsh advfirewall show allprofiles', (error, stdout, stderr) => {
+          if (error) {
+            resolve({ status: 'unknown', error: error.message });
+            return;
+          }
+          const isActive = stdout.includes('Estado                            ACTIVADO');
+          resolve({ 
+            status: isActive ? 'active' : 'inactive',
+            details: stdout
+          });
+        });
+      } else {
+        // En otros sistemas operativos
+        resolve({ status: 'unknown', error: 'Solo compatible con Windows' });
+      }
+    });
+  });
+  
+  // Habilitar el firewall
+  ipcMain.handle('enable-firewall', async () => {
+    return new Promise((resolve) => {
+      if (process.platform === 'win32') {
+        exec('netsh advfirewall set allprofiles state on', (error, stdout, stderr) => {
+          if (error) {
+            resolve({ success: false, error: error.message });
+            return;
+          }
+          resolve({ success: true });
+        });
+      } else {
+        resolve({ success: false, error: 'Solo compatible con Windows' });
+      }
+    });
+  });
+  
+  // Escanear puertos
+  ipcMain.handle('scan-ports', async () => {
+    return new Promise((resolve) => {
+      if (process.platform === 'win32') {
+        exec('netstat -an | findstr LISTENING', (error, stdout, stderr) => {
+          if (error) {
+            resolve({ error: error.message });
+            return;
+          }
+          resolve({ details: stdout });
+        });
+      } else {
+        exec('netstat -tuln', (error, stdout, stderr) => {
+          if (error) {
+            resolve({ error: error.message });
+            return;
+          }
+          resolve({ details: stdout });
+        });
+      }
+    });
+  });
+});
+
+// Salir cuando todas las ventanas estén cerradas
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    createWindow();
+  }
+});

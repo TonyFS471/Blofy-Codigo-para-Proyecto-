@@ -1,0 +1,422 @@
+// ========================================================
+// MÓDULO: BIOMETRÍA
+// ========================================================
+
+class ModuloBiometria {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Módulo de Biometría';
+    this.activo = false;
+    this.configuracion = sistema.configuracion.biometria;
+    
+    // Directorios y rutas
+    this.directorio = `${sistema.configuracion.general.directorioDatos}/biometria`;
+    
+    // Estado del módulo
+    this.modelosFaciales = new Map();
+    this.modelosVoz = new Map();
+    this.modelosHuella = new Map();
+    this.ultimaActualizacion = null;
+  }
+  
+  async inicializar() {
+    if (!this.configuracion.habilitado) {
+      logger.info(`${this.nombre} no está habilitado en la configuración`);
+      return false;
+    }
+    
+    try {
+      // Crear directorios necesarios
+      if (!fs.existsSync(this.directorio)) {
+        fs.mkdirSync(this.directorio, { recursive: true });
+      }
+      
+      // Subdirectorios para cada tipo de biometría
+      const subdirectorios = ['facial', 'voz', 'huella'];
+      
+      for (const subdir of subdirectorios) {
+        const ruta = `${this.directorio}/${subdir}`;
+        if (!fs.existsSync(ruta)) {
+          fs.mkdirSync(ruta, { recursive: true });
+        }
+      }
+      
+      // Cargar modelos biométricos existentes
+      await this.cargarModelos();
+      
+      // Programar actualización automática si está configurado
+      if (this.configuracion.actualizacionAutomatica) {
+        this.programarActualizacionModelos();
+      }
+      
+      this.activo = true;
+      logger.info(`${this.nombre} inicializado correctamente`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}: ${error}`);
+      return false;
+    }
+  }
+  
+  async cargarModelos() {
+    try {
+      // Cargar modelos faciales
+      if (this.configuracion.reconocimientoFacial) {
+        const dirFacial = `${this.directorio}/facial`;
+        const archivos = fs.readdirSync(dirFacial).filter(f => f.endsWith('.model'));
+        
+        for (const archivo of archivos) {
+          const usuario = archivo.replace('.model', '');
+          // En una implementación real cargaríamos el modelo facial
+          this.modelosFaciales.set(usuario, {
+            ruta: `${dirFacial}/${archivo}`,
+            fechaCreacion: fs.statSync(`${dirFacial}/${archivo}`).mtime,
+            actualizado: true
+          });
+        }
+        
+        logger.info(`Modelos faciales cargados: ${this.modelosFaciales.size}`);
+      }
+      
+      // Cargar modelos de voz (si está habilitado)
+      if (this.configuracion.reconocimientoVoz) {
+        const dirVoz = `${this.directorio}/voz`;
+        const archivos = fs.readdirSync(dirVoz).filter(f => f.endsWith('.model'));
+        
+        for (const archivo of archivos) {
+          const usuario = archivo.replace('.model', '');
+          this.modelosVoz.set(usuario, {
+            ruta: `${dirVoz}/${archivo}`,
+            fechaCreacion: fs.statSync(`${dirVoz}/${archivo}`).mtime,
+            actualizado: true
+          });
+        }
+        
+        logger.info(`Modelos de voz cargados: ${this.modelosVoz.size}`);
+      }
+      
+      // Cargar modelos de huella (si está habilitado)
+      if (this.configuracion.huellaDigital) {
+        const dirHuella = `${this.directorio}/huella`;
+        const archivos = fs.readdirSync(dirHuella).filter(f => f.endsWith('.model'));
+        
+        for (const archivo of archivos) {
+          const usuario = archivo.replace('.model', '');
+          this.modelosHuella.set(usuario, {
+            ruta: `${dirHuella}/${archivo}`,
+            fechaCreacion: fs.statSync(`${dirHuella}/${archivo}`).mtime,
+            actualizado: true
+          });
+        }
+        
+        logger.info(`Modelos de huella cargados: ${this.modelosHuella.size}`);
+      }
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al cargar modelos biométricos: ${error}`);
+      return false;
+    }
+  }
+  
+  programarActualizacionModelos() {
+    // Convertir días a milisegundos
+    const intervalo = this.configuracion.intervaloActualizacion * 24 * 60 * 60 * 1000;
+    
+    // Programar actualización periódica
+    setInterval(() => {
+      this.actualizarModelosAutomaticamente();
+    }, intervalo);
+    
+    logger.info(`Actualización automática de modelos biométricos programada cada ${this.configuracion.intervaloActualizacion} días`);
+  }
+  
+  async registrarUsuarioBiometria(usuario, tipoBiometria, datosBiometricos) {
+    if (!this.activo) {
+      return {
+        exito: false,
+        mensaje: "Módulo de biometría no activo"
+      };
+    }
+    
+    try {
+      // Verificar tipo de biometría soportado
+      if (tipoBiometria === "facial" && !this.configuracion.reconocimientoFacial) {
+        return {
+          exito: false,
+          mensaje: "Reconocimiento facial no habilitado"
+        };
+      } else if (tipoBiometria === "voz" && !this.configuracion.reconocimientoVoz) {
+        return {
+          exito: false,
+          mensaje: "Reconocimiento de voz no habilitado"
+        };
+      } else if (tipoBiometria === "huella" && !this.configuracion.huellaDigital) {
+        return {
+          exito: false,
+          mensaje: "Reconocimiento de huella digital no habilitado"
+        };
+      }
+      
+      // Directorio para este tipo de biometría
+      const directorio = `${this.directorio}/${tipoBiometria}`;
+      
+      // Procesamiento específico según tipo de biometría
+      if (tipoBiometria === "facial") {
+        // En una implementación real, aquí procesaríamos la imagen facial
+        // y entrenaríamos un modelo de reconocimiento
+        
+        // Simular procesamiento
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        
+        // Guardar modelo (simulado)
+        const rutaModelo = `${directorio}/${usuario}.model`;
+        fs.writeFileSync(rutaModelo, "MODELO_FACIAL_SIMULADO");
+        
+        // Registrar en modelosFaciales
+        this.modelosFaciales.set(usuario, {
+          ruta: rutaModelo,
+          fechaCreacion: new Date(),
+          actualizado: true
+        });
+        
+        logger.info(`Modelo facial registrado para usuario ${usuario}`);
+      } else if (tipoBiometria === "voz") {
+        // Simular procesamiento de voz
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        
+        // Guardar modelo (simulado)
+        const rutaModelo = `${directorio}/${usuario}.model`;
+        fs.writeFileSync(rutaModelo, "MODELO_VOZ_SIMULADO");
+        
+        // Registrar en modelosVoz
+        this.modelosVoz.set(usuario, {
+          ruta: rutaModelo,
+          fechaCreacion: new Date(),
+          actualizado: true
+        });
+        
+        logger.info(`Modelo de voz registrado para usuario ${usuario}`);
+      } else if (tipoBiometria === "huella") {
+        // Simular procesamiento de huella
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        
+        // Guardar modelo (simulado)
+        const rutaModelo = `${directorio}/${usuario}.model`;
+        fs.writeFileSync(rutaModelo, "MODELO_HUELLA_SIMULADO");
+        
+        // Registrar en modelosHuella
+        this.modelosHuella.set(usuario, {
+          ruta: rutaModelo,
+          fechaCreacion: new Date(),
+          actualizado: true
+        });
+        
+        logger.info(`Modelo de huella registrado para usuario ${usuario}`);
+      }
+      
+      // Actualizar estado del módulo de autenticación para este usuario
+      if (this.sistema.modulos.autenticacion) {
+        await this.sistema.modulos.autenticacion.actualizarEstadoBiometria(usuario, true);
+      }
+      
+      return {
+        exito: true,
+        mensaje: `Biometría ${tipoBiometria} registrada correctamente para ${usuario}`
+      };
+    } catch (error) {
+      logger.error(`Error al registrar biometría para ${usuario}: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  async verificarIdentidad(usuario, tipoBiometria = null, datosBiometricos = null) {
+    if (!this.activo) {
+      return {
+        exito: false,
+        mensaje: "Módulo de biometría no activo"
+      };
+    }
+    
+    try {
+      // Si no se especifica tipo, intentar con todos los disponibles
+      if (!tipoBiometria) {
+        // Prioridad: facial, huella, voz
+        if (this.configuracion.reconocimientoFacial && this.modelosFaciales.has(usuario)) {
+          tipoBiometria = "facial";
+        } else if (this.configuracion.huellaDigital && this.modelosHuella.has(usuario)) {
+          tipoBiometria = "huella";
+        } else if (this.configuracion.reconocimientoVoz && this.modelosVoz.has(usuario)) {
+          tipoBiometria = "voz";
+        } else {
+          return {
+            exito: false,
+            mensaje: "No hay modelos biométricos registrados para este usuario"
+          };
+        }
+      }
+      
+      // Verificar que hay un modelo para este usuario y tipo
+      if (tipoBiometria === "facial" && !this.modelosFaciales.has(usuario)) {
+        return {
+          exito: false,
+          mensaje: "No hay modelo facial registrado para este usuario"
+        };
+      } else if (tipoBiometria === "voz" && !this.modelosVoz.has(usuario)) {
+        return {
+          exito: false,
+          mensaje: "No hay modelo de voz registrado para este usuario"
+        };
+      } else if (tipoBiometria === "huella" && !this.modelosHuella.has(usuario)) {
+        return {
+          exito: false,
+          mensaje: "No hay modelo de huella registrado para este usuario"
+        };
+      }
+      
+      // En una implementación real, aquí analizaríamos los datos biométricos
+      // y los compararíamos con el modelo almacenado
+      
+      // Simulación de verificación
+      let resultado = false;
+      let confianza = 0;
+      
+      if (tipoBiometria === "facial") {
+        // Simular verificación facial
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        
+        // Para simulación: 90% de probabilidad de éxito
+        confianza = Math.random() * 0.4 + 0.6; // Entre 0.6 y 1.0
+        resultado = confianza >= this.configuracion.umbralReconocimientoFacial;
+        
+        logger.info(`Verificación facial para ${usuario}: ${resultado ? "Éxito" : "Fallido"} (confianza: ${confianza.toFixed(2)})`);
+      } else if (tipoBiometria === "voz") {
+        // Simular verificación de voz
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        
+        // Para simulación: 85% de probabilidad de éxito
+        confianza = Math.random() * 0.4 + 0.55; // Entre 0.55 y 0.95
+        resultado = confianza >= 0.65; // Umbral fijo para voz
+        
+        logger.info(`Verificación de voz para ${usuario}: ${resultado ? "Éxito" : "Fallido"} (confianza: ${confianza.toFixed(2)})`);
+      } else if (tipoBiometria === "huella") {
+        // Simular verificación de huella
+        await new Promise(resolve => setTimeout(resolve, 800));
+        
+        // Para simulación: 95% de probabilidad de éxito
+        confianza = Math.random() * 0.3 + 0.7; // Entre 0.7 y 1.0
+        resultado = confianza >= 0.75; // Umbral fijo para huella
+        
+        logger.info(`Verificación de huella para ${usuario}: ${resultado ? "Éxito" : "Fallido"} (confianza: ${confianza.toFixed(2)})`);
+      }
+      
+      // Verificar anti-spoofing si está habilitado
+      if (resultado && this.configuracion.antiSpoofing) {
+        const esAtaqueSpoofing = Math.random() < 0.05; // 5% de probabilidad de detectar ataque
+        
+        if (esAtaqueSpoofing) {
+          logger.warning(`Posible ataque de suplantación detectado para ${usuario} (biometría ${tipoBiometria})`);
+          
+          // Notificar intento sospechoso
+          this.sistema.notificarEvento("intento_sospechoso", {
+            usuario,
+            tipo: "spoofing_biometrico",
+            tipoBiometria,
+            timestamp: new Date().toISOString()
+          });
+          
+          return {
+            exito: false,
+            mensaje: "Posible ataque de suplantación detectado",
+            razon: "anti_spoofing"
+          };
+        }
+      }
+      
+      return {
+        exito: resultado,
+        mensaje: resultado ? "Verificación biométrica exitosa" : "Verificación biométrica fallida",
+        confianza: confianza.toFixed(2),
+        tipoBiometria
+      };
+    } catch (error) {
+      logger.error(`Error en verificación biométrica para ${usuario}: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  async actualizarModelosAutomaticamente() {
+    try {
+      logger.info("Iniciando actualización automática de modelos biométricos");
+      
+      // En una implementación real, iríamos pidiendo al usuario que proporcione
+      // nuevas muestras biométricas para actualizar los modelos
+      
+      // Simulación de actualización
+      const usuariosActualizados = 0;
+      
+      // Simulación de actualización facial
+      if (this.configuracion.reconocimientoFacial) {
+        for (const [usuario, modelo] of this.modelosFaciales.entries()) {
+          // Verificar si el modelo necesita actualización
+          const tiempoDesdeCreacion = new Date() - new Date(modelo.fechaCreacion);
+          const diasDesdeCreacion = tiempoDesdeCreacion / (1000 * 60 * 60 * 24);
+          
+          if (diasDesdeCreacion > this.configuracion.intervaloActualizacion) {
+            // Simular actualización
+            modelo.actualizado = true;
+            modelo.fechaCreacion = new Date();
+            this.modelosFaciales.set(usuario, modelo);
+            
+            logger.info(`Modelo facial de ${usuario} actualizado automáticamente`);
+          }
+        }
+      }
+      
+      // Actualización similares para voz y huella...
+      
+      this.ultimaActualizacion = new Date().toISOString();
+      
+      return {
+        exito: true,
+        mensaje: `Actualización automática completada. ${usuariosActualizados} modelos actualizados`
+      };
+    } catch (error) {
+      logger.error(`Error en actualización automática de modelos: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      modelosFaciales: this.modelosFaciales.size,
+      modelosVoz: this.modelosVoz.size,
+      modelosHuella: this.modelosHuella.size,
+      ultimaActualizacion: this.ultimaActualizacion,
+      biometriasDisponibles: {
+        facial: this.configuracion.reconocimientoFacial,
+        voz: this.configuracion.reconocimientoVoz,
+        huella: this.configuracion.huellaDigital
+      }
+    };
+  }
+  
+  async cerrar() {
+    this.activo = false;
+    logger.info(`${this.nombre} cerrado correctamente`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = BioMetria;

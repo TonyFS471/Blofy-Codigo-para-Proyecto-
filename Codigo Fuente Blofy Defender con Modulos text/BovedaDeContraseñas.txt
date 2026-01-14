@@ -1,0 +1,607 @@
+// ========================================================
+// MÓDULO: BÓVEDA DE CONTRASEÑAS
+// ========================================================
+
+class BovedaContrasenas {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Bóveda de Contraseñas';
+    this.activo = false;
+    this.configuracion = sistema.configuracion.bovedaContrasenas;
+    
+    // Directorios y rutas
+    this.directorio = `${sistema.configuracion.general.directorioDatos}/boveda`;
+    this.archivoContrasenas = `${this.directorio}/contrasenas.enc`;
+    this.archivoHistorico = `${this.directorio}/historico.enc`;
+    this.directorioRespaldo = `${this.directorio}/respaldos`;
+    
+    // Estado del módulo
+    this.contrasenas = [];
+    this.ultimoAcceso = null;
+    this.ultimoRespaldo = null;
+    this.ultimaRotacion = null;
+    this.claveEncriptacion = null;
+    
+    // Temporizador para rotación y respaldo automático
+    this.timerRotacion = null;
+    this.timerRespaldo = null;
+  }
+  
+  async inicializar() {
+    try {
+      // Crear directorios necesarios
+      if (!fs.existsSync(this.directorio)) {
+        fs.mkdirSync(this.directorio, { recursive: true });
+      }
+      
+      if (!fs.existsSync(this.directorioRespaldo)) {
+        fs.mkdirSync(this.directorioRespaldo, { recursive: true });
+      }
+      
+      // Cargar contraseñas si existe el archivo
+      if (fs.existsSync(this.archivoContrasenas)) {
+        await this.cargarContrasenas();
+      } else {
+        // Inicializar bóveda vacía
+        this.contrasenas = [];
+        await this.guardarContrasenas();
+      }
+      
+      // Inicializar timers si está configurado
+      if (this.configuracion.rotacionAutomatica) {
+        this.iniciarRotacionAutomatica();
+      }
+      
+      if (this.configuracion.respaldoAutomatico) {
+        this.iniciarRespaldoAutomatico();
+      }
+      
+      this.activo = true;
+      logger.info(`${this.nombre} inicializado correctamente`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}: ${error}`);
+      return false;
+    }
+  }
+  
+  iniciarRotacionAutomatica() {
+    if (this.timerRotacion) {
+      clearInterval(this.timerRotacion);
+    }
+    
+    // Convertir días a milisegundos
+    const intervalo = this.configuracion.intervaloRotacion * 24 * 60 * 60 * 1000;
+    
+    this.timerRotacion = setInterval(() => {
+      this.rotarContrasenas();
+    }, intervalo);
+    
+    logger.info(`Rotación automática programada cada ${this.configuracion.intervaloRotacion} días`);
+  }
+  
+  iniciarRespaldoAutomatico() {
+    if (this.timerRespaldo) {
+      clearInterval(this.timerRespaldo);
+    }
+    
+    // Convertir días a milisegundos
+    const intervalo = this.configuracion.intervaloRespaldo * 24 * 60 * 60 * 1000;
+    
+    this.timerRespaldo = setInterval(() => {
+      this.crearRespaldo();
+    }, intervalo);
+    
+    logger.info(`Respaldo automático programado cada ${this.configuracion.intervaloRespaldo} días`);
+  }
+  
+  async establecerClaveEncriptacion(clave) {
+    try {
+      // Derivar clave de encriptación
+      const salt = crypto.randomBytes(16);
+      const key = crypto.pbkdf2Sync(clave, salt, 100000, 32, 'sha256');
+      
+      this.claveEncriptacion = {
+        key,
+        salt,
+        algoritmo: this.configuracion.encriptacion
+      };
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al establecer clave de encriptación: ${error}`);
+      return false;
+    }
+  }
+  
+  async cargarContrasenas() {
+    if (!this.claveEncriptacion) {
+      throw new Error("No se ha establecido la clave de encriptación");
+    }
+    
+    try {
+      // Leer archivo encriptado
+      const datosEncriptados = fs.readFileSync(this.archivoContrasenas);
+      
+      // Desencriptar
+      const datosDesencriptados = this.desencriptarDatos(datosEncriptados);
+      
+      // Parsear JSON
+      this.contrasenas = JSON.parse(datosDesencriptados);
+      
+      this.ultimoAcceso = new Date().toISOString();
+      logger.info(`Contraseñas cargadas: ${this.contrasenas.length} entradas`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al cargar contraseñas: ${error}`);
+      return false;
+    }
+  }
+  
+  async guardarContrasenas() {
+    if (!this.claveEncriptacion) {
+      throw new Error("No se ha establecido la clave de encriptación");
+    }
+    
+    try {
+      // Convertir a JSON
+      const datos = JSON.stringify(this.contrasenas);
+      
+      // Encriptar
+      const datosEncriptados = this.encriptarDatos(datos);
+      
+      // Guardar a archivo
+      fs.writeFileSync(this.archivoContrasenas, datosEncriptados);
+      
+      logger.info(`Contraseñas guardadas: ${this.contrasenas.length} entradas`);
+      return true;
+    } catch (error) {
+      logger.error(`Error al guardar contraseñas: ${error}`);
+      return false;
+    }
+  }
+  
+  encriptarDatos(datos) {
+    // Implementación de encriptación según el algoritmo configurado
+    // Para este ejemplo, usamos AES-256
+    
+    const iv = crypto.randomBytes(16); // Vector de inicialización
+    const cipher = crypto.createCipheriv('aes-256-cbc', this.claveEncriptacion.key, iv);
+    
+    let encriptado = cipher.update(datos, 'utf8', 'hex');
+    encriptado += cipher.final('hex');
+    
+    // Preparar datos con IV para poder desencriptar después
+    const result = {
+      iv: iv.toString('hex'),
+      encriptado,
+      salt: this.claveEncriptacion.salt.toString('hex')
+    };
+    
+    return Buffer.from(JSON.stringify(result));
+  }
+  
+  desencriptarDatos(datosEncriptados) {
+    // Parsear metadatos
+    const datos = JSON.parse(datosEncriptados.toString());
+    
+    const iv = Buffer.from(datos.iv, 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-cbc', this.claveEncriptacion.key, iv);
+    
+    let desencriptado = decipher.update(datos.encriptado, 'hex', 'utf8');
+    desencriptado += decipher.final('utf8');
+    
+    return desencriptado;
+  }
+  
+  async agregarContrasena(entrada) {
+    try {
+      // Verificar que tenga campos obligatorios
+      if (!entrada.nombre || !entrada.contrasena) {
+        return { exito: false, mensaje: "Faltan campos obligatorios" };
+      }
+      
+      // Generar ID único si no tiene
+      if (!entrada.id) {
+        entrada.id = crypto.randomUUID();
+      }
+      
+      // Agregar metadatos
+      entrada.fechaCreacion = entrada.fechaCreacion || new Date().toISOString();
+      entrada.ultimaModificacion = new Date().toISOString();
+      entrada.categoria = entrada.categoria || "General";
+      
+      // Si no hay rotación programada, establecer fecha
+      if (!entrada.proximaRotacion && this.configuracion.rotacionAutomatica) {
+        const fechaRotacion = new Date();
+        fechaRotacion.setDate(fechaRotacion.getDate() + this.configuracion.intervaloRotacion);
+        entrada.proximaRotacion = fechaRotacion.toISOString();
+      }
+      
+      // Agregar a la lista
+      this.contrasenas.push(entrada);
+      
+      // Guardar cambios
+      await this.guardarContrasenas();
+      
+      logger.info(`Contraseña agregada: ${entrada.nombre}`);
+      return { exito: true, mensaje: "Contraseña agregada correctamente", id: entrada.id };
+    } catch (error) {
+      logger.error(`Error al agregar contraseña: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}` };
+    }
+  }
+  
+  async actualizarContrasena(id, datos) {
+    try {
+      // Buscar la entrada
+      const index = this.contrasenas.findIndex(c => c.id === id);
+      
+      if (index === -1) {
+        return { exito: false, mensaje: "Contraseña no encontrada" };
+      }
+      
+      // Mantener un histórico de la contraseña anterior si cambia
+      if (datos.contrasena && datos.contrasena !== this.contrasenas[index].contrasena) {
+        const historico = this.contrasenas[index].historico || [];
+        historico.push({
+          contrasena: this.contrasenas[index].contrasena,
+          fechaCambio: new Date().toISOString()
+        });
+        
+        // Limitar tamaño del histórico
+        if (historico.length > 10) {
+          historico.shift();
+        }
+        
+        datos.historico = historico;
+      }
+      
+      // Actualizar datos
+      this.contrasenas[index] = {
+        ...this.contrasenas[index],
+        ...datos,
+        ultimaModificacion: new Date().toISOString()
+      };
+      
+      // Guardar cambios
+      await this.guardarContrasenas();
+      
+      logger.info(`Contraseña actualizada: ${this.contrasenas[index].nombre}`);
+      return { exito: true, mensaje: "Contraseña actualizada correctamente" };
+    } catch (error) {
+      logger.error(`Error al actualizar contraseña: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}` };
+    }
+  }
+  
+  async eliminarContrasena(id) {
+    try {
+      // Buscar la entrada
+      const index = this.contrasenas.findIndex(c => c.id === id);
+      
+      if (index === -1) {
+        return { exito: false, mensaje: "Contraseña no encontrada" };
+      }
+      
+      // Guardar en histórico antes de eliminar
+      const eliminada = this.contrasenas[index];
+      
+      // Eliminar de la lista
+      this.contrasenas.splice(index, 1);
+      
+      // Guardar cambios
+      await this.guardarContrasenas();
+      
+      logger.info(`Contraseña eliminada: ${eliminada.nombre}`);
+      return { exito: true, mensaje: "Contraseña eliminada correctamente" };
+    } catch (error) {
+      logger.error(`Error al eliminar contraseña: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}` };
+    }
+  }
+  
+  buscarContrasenas(filtro = {}) {
+    try {
+      // Filtrar por diferentes criterios
+      let resultados = [...this.contrasenas];
+      
+      if (filtro.nombre) {
+        const termino = filtro.nombre.toLowerCase();
+        resultados = resultados.filter(c => c.nombre.toLowerCase().includes(termino));
+      }
+      
+      if (filtro.categoria) {
+        resultados = resultados.filter(c => c.categoria === filtro.categoria);
+      }
+      
+      if (filtro.url) {
+        const termino = filtro.url.toLowerCase();
+        resultados = resultados.filter(c => c.url && c.url.toLowerCase().includes(termino));
+      }
+      
+      if (filtro.usuario) {
+        const termino = filtro.usuario.toLowerCase();
+        resultados = resultados.filter(c => c.usuario && c.usuario.toLowerCase().includes(termino));
+      }
+      
+      // No devolver las contraseñas directamente por seguridad
+      const resultadoSeguro = resultados.map(c => ({
+        id: c.id,
+        nombre: c.nombre,
+        categoria: c.categoria,
+        usuario: c.usuario,
+        url: c.url,
+        fechaCreacion: c.fechaCreacion,
+        ultimaModificacion: c.ultimaModificacion,
+        proximaRotacion: c.proximaRotacion,
+        notas: c.notas
+      }));
+      
+      return { exito: true, resultados: resultadoSeguro };
+    } catch (error) {
+      logger.error(`Error al buscar contraseñas: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}`, resultados: [] };
+    }
+  }
+  
+  obtenerContrasena(id) {
+    try {
+      // Buscar la entrada
+      const contrasena = this.contrasenas.find(c => c.id === id);
+      
+      if (!contrasena) {
+        return { exito: false, mensaje: "Contraseña no encontrada" };
+      }
+      
+      // Registrar acceso
+      this.ultimoAcceso = new Date().toISOString();
+      
+      return { exito: true, datos: contrasena };
+    } catch (error) {
+      logger.error(`Error al obtener contraseña: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}` };
+    }
+  }
+  
+  generarContrasenaAleatoria(opciones = {}) {
+    const config = {
+      longitud: opciones.longitud || this.configuracion.longitudContrasenas,
+      incluirMayusculas: opciones.incluirMayusculas !== false,
+      incluirMinusculas: opciones.incluirMinusculas !== false,
+      incluirNumeros: opciones.incluirNumeros !== false,
+      incluirSimbolos: opciones.incluirSimbolos !== false,
+      excluirSimilares: opciones.excluirSimilares === true,
+      excluirAmbiguos: opciones.excluirAmbiguos === true
+    };
+    
+    // Definir conjuntos de caracteres
+    let caracteres = '';
+    
+    const minusculas = 'abcdefghijklmnopqrstuvwxyz';
+    const mayusculas = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const numeros = '0123456789';
+    const simbolos = '!@#$%^&*()_+-=[]{}|;:,.<>?';
+    
+    // Excluir caracteres similares si está configurado
+    const similares = 'iloO01';
+    const ambiguos = '{}[]()/\\\'"~,;:.<>';
+    
+    // Agregar caracteres según configuración
+    if (config.incluirMinusculas) {
+      caracteres += config.excluirSimilares ? minusculas.replace(/[iloO01]/g, '') : minusculas;
+    }
+    
+    if (config.incluirMayusculas) {
+      caracteres += config.excluirSimilares ? mayusculas.replace(/[iloO01]/g, '') : mayusculas;
+    }
+    
+    if (config.incluirNumeros) {
+      caracteres += config.excluirSimilares ? numeros.replace(/[01]/g, '') : numeros;
+    }
+    
+    if (config.incluirSimbolos) {
+      let simbolosUsados = simbolos;
+      if (config.excluirAmbiguos) {
+        for (const c of ambiguos) {
+          simbolosUsados = simbolosUsados.replace(c, '');
+        }
+      }
+      caracteres += simbolosUsados;
+    }
+    
+    // Verificar que haya caracteres disponibles
+    if (!caracteres) {
+      throw new Error("No hay caracteres disponibles con la configuración especificada");
+    }
+    
+    // Generar contraseña
+    let contrasena = '';
+    for (let i = 0; i < config.longitud; i++) {
+      const indice = Math.floor(crypto.randomInt(caracteres.length));
+      contrasena += caracteres[indice];
+    }
+    
+    return contrasena;
+  }
+  
+  async rotarContrasenas(opciones = {}) {
+    try {
+      let contaRotadas = 0;
+      const ahora = new Date();
+      
+      // Filtrar contraseñas que necesitan rotación
+      const parasRotar = this.contrasenas.filter(c => {
+        // Si está forzada la rotación por opciones
+        if (opciones.forzar && opciones.ids && opciones.ids.includes(c.id)) {
+          return true;
+        }
+        
+        // Si está programada para rotación automática
+        if (c.proximaRotacion) {
+          const fechaRotacion = new Date(c.proximaRotacion);
+          return ahora >= fechaRotacion;
+        }
+        
+        return false;
+      });
+      
+      // Rotar cada contraseña
+      for (const contrasena of parasRotar) {
+        // Generar nueva contraseña
+        const nuevaContrasena = this.generarContrasenaAleatoria();
+        
+        // Actualizar
+        await this.actualizarContrasena(contrasena.id, {
+          contrasena: nuevaContrasena,
+          proximaRotacion: new Date(ahora.getTime() + this.configuracion.intervaloRotacion * 24 * 60 * 60 * 1000).toISOString()
+        });
+        
+        contaRotadas++;
+      }
+      
+      this.ultimaRotacion = ahora.toISOString();
+      logger.info(`Rotación de contraseñas completada: ${contaRotadas} contraseñas actualizadas`);
+      
+      return { exito: true, mensaje: `${contaRotadas} contraseñas rotadas` };
+    } catch (error) {
+      logger.error(`Error durante rotación de contraseñas: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}` };
+    }
+  }
+  
+  async crearRespaldo() {
+    try {
+      // Crear nombre de archivo con fecha
+      const fecha = new Date().toISOString().replace(/[:.]/g, '-');
+      const nombreArchivo = `${this.directorioRespaldo}/respaldo-${fecha}.enc`;
+      
+      // Copiar archivo actual
+      fs.copyFileSync(this.archivoContrasenas, nombreArchivo);
+      
+      // Limpiar respaldos antiguos si exceden el número configurado
+      this.limpiarRespaldosAntiguos();
+      
+      this.ultimoRespaldo = new Date().toISOString();
+      logger.info(`Respaldo creado: ${nombreArchivo}`);
+      
+      return { exito: true, mensaje: "Respaldo creado correctamente", archivo: nombreArchivo };
+    } catch (error) {
+      logger.error(`Error al crear respaldo: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}` };
+    }
+  }
+  
+  limpiarRespaldosAntiguos() {
+    try {
+      const archivos = fs.readdirSync(this.directorioRespaldo)
+        .filter(f => f.startsWith('respaldo-'))
+        .map(f => ({
+          nombre: f,
+          ruta: `${this.directorioRespaldo}/${f}`,
+          fecha: fs.statSync(`${this.directorioRespaldo}/${f}`).mtime
+        }))
+        .sort((a, b) => b.fecha - a.fecha); // Más reciente primero
+      
+      // Eliminar respaldos antiguos que excedan el límite
+      if (archivos.length > this.configuracion.numeroRespaldos) {
+        const aEliminar = archivos.slice(this.configuracion.numeroRespaldos);
+        
+        for (const archivo of aEliminar) {
+          fs.unlinkSync(archivo.ruta);
+          logger.info(`Respaldo antiguo eliminado: ${archivo.nombre}`);
+        }
+      }
+    } catch (error) {
+      logger.error(`Error al limpiar respaldos antiguos: ${error}`);
+    }
+  }
+  
+  restaurarRespaldo(archivoRespaldo) {
+    try {
+      // Verificar que el archivo existe
+      if (!fs.existsSync(archivoRespaldo)) {
+        return { exito: false, mensaje: "Archivo de respaldo no encontrado" };
+      }
+      
+      // Crear respaldo del estado actual antes de restaurar
+      const respaldoTemporal = `${this.archivoContrasenas}.bak`;
+      fs.copyFileSync(this.archivoContrasenas, respaldoTemporal);
+      
+      // Restaurar desde respaldo
+      fs.copyFileSync(archivoRespaldo, this.archivoContrasenas);
+      
+      // Recargar contraseñas
+      this.cargarContrasenas();
+      
+      logger.info(`Respaldo restaurado desde: ${archivoRespaldo}`);
+      return { exito: true, mensaje: "Respaldo restaurado correctamente" };
+    } catch (error) {
+      logger.error(`Error al restaurar respaldo: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}` };
+    }
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      totalContrasenas: this.contrasenas.length,
+      categorias: this.obtenerCategorias(),
+      ultimoAcceso: this.ultimoAcceso,
+      ultimoRespaldo: this.ultimoRespaldo,
+      ultimaRotacion: this.ultimaRotacion,
+      proximasRotaciones: this.obtenerProximasRotaciones()
+    };
+  }
+  
+  obtenerCategorias() {
+    // Contar contraseñas por categoría
+    const categorias = {};
+    
+    for (const contrasena of this.contrasenas) {
+      const categoria = contrasena.categoria || "Sin categoría";
+      categorias[categoria] = (categorias[categoria] || 0) + 1;
+    }
+    
+    return categorias;
+  }
+  
+  obtenerProximasRotaciones() {
+    // Obtener las próximas 5 contraseñas a rotar
+    return this.contrasenas
+      .filter(c => c.proximaRotacion)
+      .sort((a, b) => new Date(a.proximaRotacion) - new Date(b.proximaRotacion))
+      .slice(0, 5)
+      .map(c => ({
+        id: c.id,
+        nombre: c.nombre,
+        proximaRotacion: c.proximaRotacion
+      }));
+  }
+  
+  async cerrar() {
+    // Detener timers
+    if (this.timerRotacion) {
+      clearInterval(this.timerRotacion);
+      this.timerRotacion = null;
+    }
+    
+    if (this.timerRespaldo) {
+      clearInterval(this.timerRespaldo);
+      this.timerRespaldo = null;
+    }
+    
+    // Guardar estado actual
+    await this.guardarContrasenas();
+    
+    this.activo = false;
+    this.claveEncriptacion = null; // Eliminar clave de memoria
+    
+    logger.info(`${this.nombre} cerrado correctamente`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = BovedaDeContraseñas;

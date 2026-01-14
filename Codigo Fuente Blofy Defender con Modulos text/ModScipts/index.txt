@@ -1,0 +1,212 @@
+<!-- src/index.html - Updated to include all modules -->
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Blofy Defender</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <aside class="sidebar">
+      <div class="logo">Blofy Defender</div>
+      <nav class="main-nav">
+        <ul>
+          <li><a href="#dashboard" class="active" data-section="dashboard">Dashboard</a></li>
+          <li><a href="#antivirus" data-section="antivirus">Antivirus</a></li>
+          <li><a href="#firewall" data-section="firewall">Firewall</a></li>
+          <li><a href="#passwords" data-section="passwords">Bóveda de Contraseñas</a></li>
+          <li><a href="#encryption" data-section="encryption">Encriptación de Imágenes</a></li>
+          <li><a href="#qr" data-section="qr">Códigos QR</a></li>
+          <li><a href="#updates" data-section="updates">Actualizaciones</a></li>
+          <li><a href="#settings" data-section="settings">Configuración</a></li>
+        </ul>
+      </nav>
+      <div class="system-status">
+        <div class="status-indicator" id="status-indicator"></div>
+        <span id="status-text">No inicializado</span>
+      </div>
+    </aside>
+    
+    <main class="main-content">
+      <!-- Dashboard Section -->
+      <section id="dashboard" class="content-section active">
+        <h2>Panel de Control</h2>
+        <div class="dashboard-grid">
+          <div class="dashboard-card system-status-card">
+            <h3>Estado del Sistema</h3>
+            <div class="action-buttons">
+              <button id="startBtn" class="btn primary">Iniciar Sistema</button>
+              <button id="scanBtn" class="btn secondary">Escaneo Completo</button>
+              <button id="stopBtn" class="btn danger">Detener Sistema</button>
+            </div>
+          </div>
+          
+          <div class="dashboard-card stats-card">
+            <h3>Estadísticas</h3>
+            <div class="stat-row">
+              <span class="stat-label">Amenazas Detectadas:</span>
+              <span id="amenazas-detectadas" class="stat-value">0</span>
+            </div>
+            <div class="stat-row">
+              <span class="stat-label">Amenazas Bloqueadas:</span>
+              <span id="amenazas-bloqueadas" class="stat-value">0</span>
+            </div>
+            <div class="stat-row">
+              <span class="stat-label">Último Escaneo:</span>
+              <span id="ultimo-escaneo" class="stat-value">Nunca</span>
+            </div>
+            <div class="stat-row">
+              <span class="stat-label">Nivel de Seguridad:</span>
+              <span id="nivel-seguridad" class="stat-value">Alto</span>
+            </div>
+          </div>
+          
+          <div class="dashboard-card logs-card">
+            <h3>Registro de Actividad</h3>
+            <div id="logs" class="logs-container"></div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Antivirus Section -->
+      <section id="antivirus" class="content-section">
+        <h2>Antivirus con IA</h2>
+        <div class="module-content">
+          <div class="card">
+            <h3>Escaneo Inteligente</h3>
+            <p>Nuestro motor antivirus con IA analiza archivos sospechosos y detecta amenazas avanzadas.</p>
+            <button class="btn primary">Iniciar Escaneo</button>
+          </div>
+          
+          <div class="card">
+            <h3>Detecciones Recientes</h3>
+            <div class="detection-list" id="detection-list">
+              <p>No hay detecciones recientes.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Firewall Section -->
+      <section id="firewall" class="content-section">
+        <h2>Firewall Avanzado</h2>
+        <div class="module-content">
+          <div class="card">
+            <h3>Reglas de Firewall</h3>
+            <table class="data-table" id="firewall-rules">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Nombre</th>
+                  <th>Acción</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                <!-- Datos de reglas aquí -->
+              </tbody>
+            </table>
+            <button class="btn secondary">Agregar Regla</button>
+          </div>
+          
+          <div class="card">
+            <h3>Conexiones Activas</h3>
+            <div class="connections-list" id="connections-list">
+              <!-- Conexiones aquí -->
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Password Vault Section -->
+      <section id="passwords" class="content-section">
+        <h2>Bóveda de Contraseñas</h2>
+        <div class="module-content">
+          <div class="card full-width">
+            <h3>Contraseñas Guardadas</h3>
+            <div class="password-tools">
+              <button class="btn primary">Nueva Contraseña</button>
+              <button class="btn secondary">Importar</button>
+              <button class="btn secondary">Exportar</button>
+            </div>
+            <table class="data-table" id="passwords-table">
+              <thead>
+                <tr>
+                  <th>Sitio</th>
+                  <th>Usuario</th>
+                  <th>Contraseña</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                <!-- Datos de contraseñas aquí -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Image Encryption Section -->
+      <section id="encryption" class="content-section">
+        <h2>Encriptación de Imágenes</h2>
+        <div class="module-content">
+          <div class="card">
+            <h3>Encriptar Nueva Imagen</h3>
+            <div class="upload-area" id="image-upload">
+              <p>Arrastre una imagen aquí o haga clic para seleccionar</p>
+            </div>
+            <div class="encryption-options">
+              <label>
+                Contraseña de encriptación:
+                <input type="password" id="encryption-password">
+              </label>
+              <button class="btn primary" id="encrypt-btn">Encriptar</button>
+            </div>
+          </div>
+          
+          <div class="card">
+            <h3>Imágenes Encriptadas</h3>
+            <div class="encrypted-images-list" id="encrypted-images">
+              <!-- Lista de imágenes encriptadas aquí -->
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- QR Code Section -->
+      <section id="qr" class="content-section">
+        <h2>Códigos QR</h2>
+        <div class="module-content">
+          <div class="card">
+            <h3>Generar Código QR</h3>
+            <div class="qr-generator">
+              <textarea id="qr-content" placeholder="Introduzca el texto para el código QR"></textarea>
+              <button class="btn primary" id="generate-qr">Generar</button>
+            </div>
+            <div id="qr-result" class="qr-result">
+              <!-- Resultado del código QR aquí -->
+            </div>
+          </div>
+          
+          <div class="card">
+            <h3>Escanear Código QR</h3>
+            <div class="qr-scanner">
+              <div id="scanner-container"></div>
+              <button class="btn secondary" id="scan-qr">Iniciar Escaneo</button>
+            </div>
+            <div id="scan-result" class="scan-result">
+              <!-- Resultado del escaneo aquí -->
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Other sections... -->
+    </main>
+  </div>
+  
+  <script src="simplified_blofy.js"></script>
+  <script src="ui_controller.js"></script>
+</body>
+</html>

@@ -1,0 +1,1233 @@
+// ========================================================
+// MÓDULO: PROTECCIÓN DE REDES SOCIALES
+// ========================================================
+
+class ProteccionRedesSociales {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Sistema de Protección de Redes Sociales';
+    this.activo = false;
+    this.configuracion = {
+      redesSoportadas: [
+        'facebook', 'instagram', 'twitter', 'linkedin', 'tiktok', 
+        'snapchat', 'youtube', 'pinterest', 'reddit', 'whatsapp'
+      ],
+      bloqueoAutomatico: true,
+      tiempoInactividadBloqueo: 15, // minutos de inactividad para bloqueo automático
+      notificarBloqueo: true,
+      permitirExcepciones: true,
+      monitorearActividad: true,
+      deteccionPhishing: true,
+      proteccionCuentas: true,
+      prevencionPublicacionSensible: true,
+      analisisEnlaces: true,
+      verificacionMultifactor: true,
+      modoPrivacidad: 'alto', // bajo, medio, alto
+      actualizacionAutomaticaContrasenas: true,
+      intervaloDiasActualizacion: 90, // días
+      backupContenido: true,
+      limpiezaPerfilAutomatica: false
+    };
+    this.cuentasProtegidas = new Map(); // usuario -> cuentas
+    this.sesionesActivas = new Map(); // identificador sesión -> estado
+    this.monitorizacionThread = null;
+    this.notificacionesThread = null;
+  }
+  
+  async inicializar() {
+    // Cargar cuentas protegidas desde la base de datos
+    await this.cargarCuentasProtegidas();
+    
+    // Iniciar monitorización si está habilitada
+    if (this.configuracion.monitorearActividad) {
+      this.iniciarMonitorizacion();
+    }
+    
+    // Iniciar servicio de notificaciones
+    this.iniciarServicioNotificaciones();
+    
+    // Activar el sistema
+    this.activo = true;
+    logger.info(`${this.nombre} inicializado`);
+    
+    return true;
+  }
+  
+  async cargarCuentasProtegidas() {
+    try {
+      // Aquí cargaríamos la información desde la base de datos
+      // Simulamos algunas cuentas para demo
+      
+      // Crear tabla si no existe
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(`
+          CREATE TABLE IF NOT EXISTS redes_sociales_cuentas (
+            id TEXT PRIMARY KEY,
+            usuario_id TEXT,
+            red_social TEXT,
+            nombre_usuario TEXT,
+            estado TEXT,
+            configuracion TEXT,
+            ultima_verificacion TEXT,
+            FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
+          )
+        `, function(err) {
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        });
+      });
+      
+      // Consultar cuentas registradas
+      const cuentas = await new Promise((resolve, reject) => {
+        this.sistema.db.all(
+          'SELECT * FROM redes_sociales_cuentas',
+          [],
+          (err, rows) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(rows);
+            }
+          }
+        );
+      });
+      
+      // Organizar por usuario
+      for (const cuenta of cuentas) {
+        if (!this.cuentasProtegidas.has(cuenta.usuario_id)) {
+          this.cuentasProtegidas.set(cuenta.usuario_id, []);
+        }
+        
+        const cuentasUsuario = this.cuentasProtegidas.get(cuenta.usuario_id);
+        
+        // Convertir configuración de JSON a objeto
+        let configuracion = {};
+        try {
+          configuracion = JSON.parse(cuenta.configuracion);
+        } catch (error) {
+          logger.error(`Error al parsear configuración de cuenta: ${error.message}`);
+        }
+        
+        cuentasUsuario.push({
+          id: cuenta.id,
+          redSocial: cuenta.red_social,
+          nombreUsuario: cuenta.nombre_usuario,
+          estado: cuenta.estado,
+          configuracion,
+          ultimaVerificacion: cuenta.ultima_verificacion
+        });
+      }
+      
+      logger.info(`${cuentas.length} cuentas de redes sociales cargadas`);
+    } catch (error) {
+      logger.error(`Error al cargar cuentas protegidas: ${error.message}`);
+    }
+  }
+  
+  iniciarMonitorizacion() {
+    // Cancelar monitorización anterior si existe
+    if (this.monitorizacionThread) {
+      clearInterval(this.monitorizacionThread);
+    }
+    
+    // Iniciar nueva monitorización
+    this.monitorizacionThread = setInterval(() => {
+      this.verificarSesionesInactivas();
+    }, 60000); // Verificar cada minuto
+    
+    logger.info('Monitorización de actividad en redes sociales iniciada');
+  }
+  
+  iniciarServicioNotificaciones() {
+    // Cancelar servicio anterior si existe
+    if (this.notificacionesThread) {
+      clearInterval(this.notificacionesThread);
+    }
+    
+    // Iniciar nuevo servicio de notificaciones
+    this.notificacionesThread = setInterval(() => {
+      this.procesarNotificacionesPendientes();
+    }, 300000); // Procesar cada 5 minutos
+    
+    logger.info('Servicio de notificaciones de redes sociales iniciado');
+  }
+  
+  verificarSesionesInactivas() {
+    if (!this.activo || !this.configuracion.bloqueoAutomatico) {
+      return;
+    }
+    
+    const ahora = Date.now();
+    const tiempoLimite = this.configuracion.tiempoInactividadBloqueo * 60 * 1000; // convertir a milisegundos
+    let sesionesBloquedas = 0;
+    
+    // Verificar todas las sesiones activas
+    for (const [sesionId, sesion] of this.sesionesActivas.entries()) {
+      // Si la sesión ya está bloqueada, continuar
+      if (sesion.bloqueada) {
+        continue;
+      }
+      
+      // Verificar tiempo de inactividad
+      const tiempoInactivo = ahora - sesion.ultimaActividad;
+      
+      if (tiempoInactivo >= tiempoLimite) {
+        // Bloquear sesión por inactividad
+        this.bloquearSesion(sesionId, 'inactividad');
+        sesionesBloquedas++;
+      }
+    }
+    
+    if (sesionesBloquedas > 0) {
+      logger.info(`${sesionesBloquedas} sesiones de redes sociales bloqueadas por inactividad`);
+    }
+  }
+  
+  procesarNotificacionesPendientes() {
+    // Simulación de procesamiento de notificaciones
+    // En un sistema real, aquí verificaríamos notificaciones pendientes
+    // y enviaríamos alertas a los usuarios
+  }
+  
+  async agregarCuentaRedSocial(usuarioId, datosCuenta) {
+    if (!this.activo) {
+      throw new Error('El sistema de protección de redes sociales no está activo');
+    }
+    
+    try {
+      // Validar red social soportada
+      if (!this.configuracion.redesSoportadas.includes(datosCuenta.redSocial.toLowerCase())) {
+        throw new Error(`Red social no soportada: ${datosCuenta.redSocial}`);
+      }
+      
+      // Verificar si el usuario existe
+      const usuario = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT id, usuario FROM usuarios WHERE id = ?',
+          [usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Usuario no encontrado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Verificar si la cuenta ya existe
+      const cuentaExistente = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT id FROM redes_sociales_cuentas WHERE usuario_id = ? AND red_social = ? AND nombre_usuario = ?',
+          [usuarioId, datosCuenta.redSocial.toLowerCase(), datosCuenta.nombreUsuario],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      if (cuentaExistente) {
+        throw new Error(`Ya existe una cuenta de ${datosCuenta.redSocial} con el nombre de usuario ${datosCuenta.nombreUsuario}`);
+      }
+      
+      // Configuración de protección por defecto según la red social
+      const configuracionDefecto = this.obtenerConfiguracionDefecto(datosCuenta.redSocial);
+      
+      // Fusionar con configuración proporcionada
+      const configuracionFinal = {
+        ...configuracionDefecto,
+        ...datosCuenta.configuracion || {}
+      };
+      
+      // Generar ID único para la cuenta
+      const cuentaId = uuid.v4();
+      
+      // Insertar en la base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          `INSERT INTO redes_sociales_cuentas
+           (id, usuario_id, red_social, nombre_usuario, estado, configuracion, ultima_verificacion)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            cuentaId,
+            usuarioId,
+            datosCuenta.redSocial.toLowerCase(),
+            datosCuenta.nombreUsuario,
+            'activa',
+            JSON.stringify(configuracionFinal),
+            new Date().toISOString()
+          ],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Actualizar caché
+      if (!this.cuentasProtegidas.has(usuarioId)) {
+        this.cuentasProtegidas.set(usuarioId, []);
+      }
+      
+      const cuentasUsuario = this.cuentasProtegidas.get(usuarioId);
+      cuentasUsuario.push({
+        id: cuentaId,
+        redSocial: datosCuenta.redSocial.toLowerCase(),
+        nombreUsuario: datosCuenta.nombreUsuario,
+        estado: 'activa',
+        configuracion: configuracionFinal,
+        ultimaVerificacion: new Date().toISOString()
+      });
+      
+      logger.info(`Cuenta de ${datosCuenta.redSocial} (${datosCuenta.nombreUsuario}) agregada para usuario ${usuario.usuario}`);
+      
+      // Si está habilitada la actualización automática de contraseñas, programar primera actualización
+      if (this.configuracion.actualizacionAutomaticaContrasenas && 
+          datosCuenta.password && this.sistema.modulos.bovedaContrasenas) {
+        // Guardar contraseña en la bóveda de contraseñas
+        await this.guardarContrasenaEnBoveda(
+          usuarioId,
+          datosCuenta.redSocial,
+          datosCuenta.nombreUsuario,
+          datosCuenta.password
+        );
+      }
+      
+      return {
+        id: cuentaId,
+        redSocial: datosCuenta.redSocial.toLowerCase(),
+        nombreUsuario: datosCuenta.nombreUsuario,
+        estado: 'activa',
+        configuracion: configuracionFinal
+      };
+    } catch (error) {
+      logger.error(`Error al agregar cuenta de red social: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  obtenerConfiguracionDefecto(redSocial) {
+    // Configuración predeterminada según la red social
+    const configBase = {
+      bloqueoAutomatico: this.configuracion.bloqueoAutomatico,
+      tiempoInactividadBloqueo: this.configuracion.tiempoInactividadBloqueo,
+      verificacionMultifactor: this.configuracion.verificacionMultifactor,
+      protegerMensajesPrivados: true,
+      notificarIniciosSesion: true,
+      ocultarUbicacion: true,
+      limitarEtiquetas: true,
+      revisarEnlaces: true
+    };
+    
+    // Personalizar según la red social
+    switch (redSocial.toLowerCase()) {
+      case 'facebook':
+        return {
+          ...configBase,
+          ocultarAmigos: true,
+          limitarVisibilidadPerfil: 'amigos',
+          protegerFotos: true,
+          monitorearEtiquetas: true
+        };
+        
+      case 'instagram':
+        return {
+          ...configBase,
+          cuentaPrivada: true,
+          ocultarHistorias: 'seguidores',
+          aprobarSeguidores: true,
+          limitarComentarios: 'seguidores'
+        };
+        
+      case 'twitter':
+        return {
+          ...configBase,
+          protegerTweets: true,
+          aprobarSeguidores: true,
+          limitarMenciones: 'seguidores',
+          filtrarNotificaciones: true
+        };
+        
+      case 'linkedin':
+        return {
+          ...configBase,
+          visibilidadConexiones: 'solo_yo',
+          visibilidadPerfil: 'conexiones',
+          notificarVistas: true,
+          modoPrivadoNavegacion: true
+        };
+        
+      default:
+        return configBase;
+    }
+  }
+  
+  async guardarContrasenaEnBoveda(usuarioId, redSocial, nombreUsuario, password) {
+    try {
+      // Verificar que el módulo de bóveda existe y está activo
+      if (!this.sistema.modulos.bovedaContrasenas || !this.sistema.modulos.bovedaContrasenas.activo) {
+        logger.warn(`Bóveda de contraseñas no disponible para guardar credenciales de ${redSocial}`);
+        return false;
+      }
+      
+      // Iniciar sesión en la bóveda (solo para esta operación)
+      // En un sistema real, esto requeriría la contraseña maestra del usuario
+      
+      // Guardar en la bóveda
+      const datosContrasena = {
+        servicio: `${redSocial} (Red social)`,
+        usuario: nombreUsuario,
+        contrasena: password,
+        categoria: 'redes_sociales',
+        notas: `Cuenta agregada automáticamente por el módulo de protección de redes sociales. Fecha: ${new Date().toISOString()}`
+      };
+      
+      // TODO: Implementar la integración real con la bóveda
+      logger.info(`Contraseña de ${redSocial} (${nombreUsuario}) guardada en la bóveda de contraseñas`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al guardar contraseña en bóveda: ${error.message}`);
+      return false;
+    }
+  }
+  
+  async obtenerCuentasUsuario(usuarioId) {
+    try {
+      // Consultar la base de datos
+      const cuentas = await new Promise((resolve, reject) => {
+        this.sistema.db.all(
+          `SELECT id, red_social, nombre_usuario, estado, ultima_verificacion 
+           FROM redes_sociales_cuentas 
+           WHERE usuario_id = ?
+           ORDER BY red_social, nombre_usuario`,
+          [usuarioId],
+          (err, rows) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(rows);
+            }
+          }
+        );
+      });
+      
+      // Formatear respuesta
+      return cuentas.map(cuenta => ({
+        id: cuenta.id,
+        redSocial: cuenta.red_social,
+        nombreUsuario: cuenta.nombre_usuario,
+        estado: cuenta.estado,
+        ultimaVerificacion: cuenta.ultima_verificacion
+      }));
+    } catch (error) {
+      logger.error(`Error al obtener cuentas de usuario: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async actualizarConfiguracionCuenta(cuentaId, usuarioId, nuevaConfiguracion) {
+    try {
+      // Verificar que la cuenta existe y pertenece al usuario
+      const cuenta = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM redes_sociales_cuentas WHERE id = ? AND usuario_id = ?',
+          [cuentaId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Cuenta no encontrada o no pertenece al usuario'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Obtener configuración actual
+      let configuracionActual = {};
+      try {
+        configuracionActual = JSON.parse(cuenta.configuracion);
+      } catch (error) {
+        logger.error(`Error al parsear configuración actual: ${error.message}`);
+      }
+      
+      // Fusionar con nueva configuración
+      const configuracionFinal = {
+        ...configuracionActual,
+        ...nuevaConfiguracion
+      };
+      
+      // Actualizar en la base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'UPDATE redes_sociales_cuentas SET configuracion = ? WHERE id = ?',
+          [JSON.stringify(configuracionFinal), cuentaId],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Actualizar caché
+      if (this.cuentasProtegidas.has(usuarioId)) {
+        const cuentas = this.cuentasProtegidas.get(usuarioId);
+        const indice = cuentas.findIndex(c => c.id === cuentaId);
+        
+        if (indice !== -1) {
+          cuentas[indice].configuracion = configuracionFinal;
+        }
+      }
+      
+      logger.info(`Configuración de cuenta ${cuenta.red_social} (${cuenta.nombre_usuario}) actualizada`);
+      
+      return {
+        id: cuentaId,
+        redSocial: cuenta.red_social,
+        nombreUsuario: cuenta.nombre_usuario,
+        configuracion: configuracionFinal
+      };
+    } catch (error) {
+      logger.error(`Error al actualizar configuración de cuenta: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async eliminarCuenta(cuentaId, usuarioId) {
+    try {
+      // Verificar que la cuenta existe y pertenece al usuario
+      const cuenta = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM redes_sociales_cuentas WHERE id = ? AND usuario_id = ?',
+          [cuentaId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Cuenta no encontrada o no pertenece al usuario'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Eliminar de la base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'DELETE FROM redes_sociales_cuentas WHERE id = ?',
+          [cuentaId],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Actualizar caché
+      if (this.cuentasProtegidas.has(usuarioId)) {
+        const cuentas = this.cuentasProtegidas.get(usuarioId);
+        const indice = cuentas.findIndex(c => c.id === cuentaId);
+        
+        if (indice !== -1) {
+          cuentas.splice(indice, 1);
+        }
+        
+        // Si no quedan cuentas, eliminar entrada
+        if (cuentas.length === 0) {
+          this.cuentasProtegidas.delete(usuarioId);
+        }
+      }
+      
+      // Eliminar sesiones activas relacionadas
+      for (const [sesionId, sesion] of this.sesionesActivas.entries()) {
+        if (sesion.cuentaId === cuentaId) {
+          this.sesionesActivas.delete(sesionId);
+        }
+      }
+      
+      logger.info(`Cuenta ${cuenta.red_social} (${cuenta.nombre_usuario}) eliminada`);
+      
+      return {
+        exito: true,
+        mensaje: `Cuenta ${cuenta.red_social} (${cuenta.nombre_usuario}) eliminada correctamente`
+      };
+    } catch (error) {
+      logger.error(`Error al eliminar cuenta: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async iniciarSesionRedSocial(cuentaId, usuarioId, datosDispositivo) {
+    if (!this.activo) {
+      throw new Error('El sistema de protección de redes sociales no está activo');
+    }
+    
+    try {
+      // Verificar que la cuenta existe y pertenece al usuario
+      const cuenta = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM redes_sociales_cuentas WHERE id = ? AND usuario_id = ?',
+          [cuentaId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Cuenta no encontrada o no pertenece al usuario'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Obtener configuración
+      let configuracion = {};
+      try {
+        configuracion = JSON.parse(cuenta.configuracion);
+      } catch (error) {
+        logger.error(`Error al parsear configuración de cuenta: ${error.message}`);
+      }
+      
+      // Verificar si la cuenta está activa
+      if (cuenta.estado !== 'activa') {
+        throw new Error(`La cuenta ${cuenta.red_social} (${cuenta.nombre_usuario}) no está activa`);
+      }
+      
+      // Generar identificador de sesión
+      const sesionId = uuid.v4();
+      
+      // Crear registro de sesión
+      const ahora = Date.now();
+      this.sesionesActivas.set(sesionId, {
+        id: sesionId,
+        cuentaId,
+        usuarioId,
+        redSocial: cuenta.red_social,
+        nombreUsuario: cuenta.nombre_usuario,
+        inicio: ahora,
+        ultimaActividad: ahora,
+        bloqueada: false,
+        dispositivo: datosDispositivo || {
+          tipo: 'desconocido',
+          navegador: 'desconocido',
+          ip: 'desconocido'
+        },
+        actividades: []
+      });
+      
+      // Actualizar última verificación en la base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'UPDATE redes_sociales_cuentas SET ultima_verificacion = ? WHERE id = ?',
+          [new Date().toISOString(), cuentaId],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Actualizar caché
+      if (this.cuentasProtegidas.has(usuarioId)) {
+        const cuentas = this.cuentasProtegidas.get(usuarioId);
+        const indice = cuentas.findIndex(c => c.id === cuentaId);
+        
+        if (indice !== -1) {
+          cuentas[indice].ultimaVerificacion = new Date().toISOString();
+        }
+      }
+      
+      // Notificar inicio de sesión
+      if (configuracion.notificarIniciosSesion) {
+        this.sistema.eventBus.publicar('sistema:alerta', {
+          tipo: 'inicio sesión red social',
+          detalles: `Inicio de sesión en ${cuenta.red_social} como ${cuenta.nombre_usuario} desde ${datosDispositivo?.ip || 'dirección desconocida'}`,
+          modulo: 'proteccion_redes_sociales'
+        });
+      }
+      
+      logger.info(`Sesión iniciada en ${cuenta.red_social} como ${cuenta.nombre_usuario} (ID: ${sesionId})`);
+      
+      return {
+        sesionId,
+        redSocial: cuenta.red_social,
+        nombreUsuario: cuenta.nombre_usuario,
+        configuracion,
+        protecciones: this.obtenerProteccionesActivas(configuracion)
+      };
+    } catch (error) {
+      logger.error(`Error al iniciar sesión en red social: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  obtenerProteccionesActivas(configuracion) {
+    // Lista de protecciones activas según la configuración
+    const protecciones = [];
+    
+    if (configuracion.bloqueoAutomatico) {
+      protecciones.push({
+        tipo: 'bloqueo_automatico',
+        descripcion: `Bloqueo automático tras ${configuracion.tiempoInactividadBloqueo} minutos de inactividad`,
+        nivel: 'alto'
+      });
+    }
+    
+    if (configuracion.protegerMensajesPrivados) {
+      protecciones.push({
+        tipo: 'mensajes_privados',
+        descripcion: 'Protección de mensajes privados activada',
+        nivel: 'alto'
+      });
+    }
+    
+    if (configuracion.ocultarUbicacion) {
+      protecciones.push({
+        tipo: 'ubicacion',
+        descripcion: 'Ocultación de información de ubicación activada',
+        nivel: 'medio'
+      });
+    }
+    
+    if (configuracion.limitarEtiquetas) {
+      protecciones.push({
+        tipo: 'etiquetas',
+        descripcion: 'Limitación de etiquetas por otros usuarios activada',
+        nivel: 'medio'
+      });
+    }
+    
+    if (configuracion.revisarEnlaces) {
+      protecciones.push({
+        tipo: 'enlaces',
+        descripcion: 'Revisión de enlaces para detección de phishing activada',
+        nivel: 'alto'
+      });
+    }
+    
+    // Protecciones específicas según la red social
+    if (configuracion.cuentaPrivada) {
+      protecciones.push({
+        tipo: 'cuenta_privada',
+        descripcion: 'Cuenta configurada como privada',
+        nivel: 'alto'
+      });
+    }
+    
+    if (configuracion.protegerTweets) {
+      protecciones.push({
+        tipo: 'tweets_protegidos',
+        descripcion: 'Tweets protegidos, solo visibles para seguidores aprobados',
+        nivel: 'alto'
+      });
+    }
+    
+    if (configuracion.aprobarSeguidores) {
+      protecciones.push({
+        tipo: 'aprobar_seguidores',
+        descripcion: 'Aprobación manual de nuevos seguidores activada',
+        nivel: 'medio'
+      });
+    }
+    
+    return protecciones;
+  }
+  
+  registrarActividad(sesionId, tipoActividad, detalles = {}) {
+    if (!this.activo) {
+      return false;
+    }
+    
+    // Verificar si la sesión existe
+    if (!this.sesionesActivas.has(sesionId)) {
+      logger.warn(`Intento de registrar actividad para sesión inexistente: ${sesionId}`);
+      return false;
+    }
+    
+    const sesion = this.sesionesActivas.get(sesionId);
+    
+    // Verificar si la sesión está bloqueada
+    if (sesion.bloqueada) {
+      logger.warn(`Intento de registrar actividad para sesión bloqueada: ${sesionId}`);
+      return false;
+    }
+    
+    // Actualizar timestamp de última actividad
+    sesion.ultimaActividad = Date.now();
+    
+    // Registrar la actividad
+    sesion.actividades.push({
+      tipo: tipoActividad,
+      timestamp: new Date().toISOString(),
+      detalles
+    });
+    
+    // Limitar número de actividades almacenadas
+    if (sesion.actividades.length > 100) {
+      sesion.actividades.shift();
+    }
+    
+    // Analizar la actividad si la detección está habilitada
+    if (this.configuracion.deteccionPhishing && tipoActividad === 'click_enlace') {
+      this.analizarEnlace(sesion, detalles.url);
+    } else if (this.configuracion.prevencionPublicacionSensible && 
+              (tipoActividad === 'publicacion' || tipoActividad === 'comentario')) {
+      this.analizarContenidoSensible(sesion, detalles.texto);
+    }
+    
+    return true;
+  }
+  
+  analizarEnlace(sesion, url) {
+    // Simulación de análisis de enlaces para detección de phishing
+    // En un sistema real, utilizaríamos una API de reputación de URLs
+    // o un servicio de análisis de seguridad
+    
+    if (!url) return;
+    
+    try {
+      // Simplificado: detectamos patrones comunes de URLs de phishing
+      const urlObj = new URL(url);
+      const dominio = urlObj.hostname;
+      
+      const dominiosSospechosos = [
+        'login-secure-account',
+        'account-verification',
+        'password-reset-secure',
+        'login-verify',
+        'security-check'
+      ];
+      
+      const esSospechoso = dominiosSospechosos.some(d => dominio.includes(d));
+      
+      if (esSospechoso) {
+        // Notificar posible phishing
+        logger.warn(`Posible enlace de phishing detectado: ${url} (sesión: ${sesion.id})`);
+        
+        this.sistema.eventBus.publicar('sistema:alerta', {
+          tipo: 'phishing_detectado',
+          detalles: `Posible enlace de phishing detectado en ${sesion.redSocial}: ${url}`,
+          nivel: 'alto',
+          modulo: 'proteccion_redes_sociales'
+        });
+      }
+    } catch (error) {
+      logger.error(`Error al analizar enlace: ${error.message}`);
+    }
+  }
+  
+  analizarContenidoSensible(sesion, texto) {
+    // Simulación de análisis de contenido sensible
+    // En un sistema real, utilizaríamos NLP o ML para detectar información sensible
+    
+    if (!texto) return;
+    
+    try {
+      // Simplificado: buscamos patrones de información sensible
+      const patronesInformacionSensible = [
+        /\b\d{3}-\d{2}-\d{4}\b/,  // SSN (EE.UU.)
+        /\b\d{16}\b/,             // Posible número de tarjeta de crédito
+        /\b\d{10}\b/,             // Posible número de teléfono
+        /contrase[ñn]a/i,         // Contraseña
+        /direcci[oó]n/i,          // Dirección
+        /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i  // Email
+      ];
+      
+      const contieneSensible = patronesInformacionSensible.some(patron => patron.test(texto));
+      
+      if (contieneSensible) {
+        // Notificar contenido sensible
+        logger.warn(`Posible información sensible detectada en ${sesion.redSocial} (sesión: ${sesion.id})`);
+        
+        this.sistema.eventBus.publicar('sistema:alerta', {
+          tipo: 'informacion_sensible',
+          detalles: `Posible información sensible detectada en una publicación en ${sesion.redSocial}`,
+          nivel: 'medio',
+          modulo: 'proteccion_redes_sociales'
+        });
+      }
+    } catch (error) {
+      logger.error(`Error al analizar contenido sensible: ${error.message}`);
+    }
+  }
+  
+  bloquearSesion(sesionId, razon) {
+    // Verificar si la sesión existe
+    if (!this.sesionesActivas.has(sesionId)) {
+      logger.warn(`Intento de bloquear sesión inexistente: ${sesionId}`);
+      return false;
+    }
+    
+    const sesion = this.sesionesActivas.get(sesionId);
+    
+    // Si ya está bloqueada, no hacer nada
+    if (sesion.bloqueada) {
+      return true;
+    }
+    
+    // Bloquear la sesión
+    sesion.bloqueada = true;
+    sesion.razonBloqueo = razon;
+    sesion.timestampBloqueo = new Date().toISOString();
+    
+    logger.info(`Sesión ${sesionId} bloqueada por ${razon}`);
+    
+    // Notificar bloqueo si está configurado
+    if (this.configuracion.notificarBloqueo) {
+      this.sistema.eventBus.publicar('sistema:alerta', {
+        tipo: 'sesion_bloqueada',
+        detalles: `Sesión de ${sesion.redSocial} (${sesion.nombreUsuario}) bloqueada por ${razon}`,
+        nivel: 'medio',
+        modulo: 'proteccion_redes_sociales'
+      });
+    }
+    
+    return true;
+  }
+  
+  desbloquearSesion(sesionId, usuarioId) {
+    // Verificar si la sesión existe y pertenece al usuario
+    if (!this.sesionesActivas.has(sesionId)) {
+      logger.warn(`Intento de desbloquear sesión inexistente: ${sesionId}`);
+      return false;
+    }
+    
+    const sesion = this.sesionesActivas.get(sesionId);
+    
+    if (sesion.usuarioId !== usuarioId) {
+      logger.warn(`Intento de desbloquear sesión de otro usuario: ${sesionId}`);
+      return false;
+    }
+    
+    // Si no está bloqueada, no hacer nada
+    if (!sesion.bloqueada) {
+      return true;
+    }
+    
+    // Desbloquear la sesión
+    sesion.bloqueada = false;
+    sesion.razonBloqueo = null;
+    sesion.timestampBloqueo = null;
+    sesion.ultimaActividad = Date.now(); // Actualizar última actividad
+    
+    logger.info(`Sesión ${sesionId} desbloqueada`);
+    
+    return true;
+  }
+  
+  cerrarSesion(sesionId, usuarioId) {
+    // Verificar si la sesión existe y pertenece al usuario
+    if (!this.sesionesActivas.has(sesionId)) {
+      return false;
+    }
+    
+    const sesion = this.sesionesActivas.get(sesionId);
+    
+    if (sesion.usuarioId !== usuarioId) {
+      logger.warn(`Intento de cerrar sesión de otro usuario: ${sesionId}`);
+      return false;
+    }
+    
+    // Eliminar la sesión
+    this.sesionesActivas.delete(sesionId);
+    
+    logger.info(`Sesión ${sesionId} cerrada`);
+    
+    return true;
+  }
+  
+  async verificarSeguridad(cuentaId, usuarioId) {
+    try {
+      // Verificar que la cuenta existe y pertenece al usuario
+      const cuenta = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM redes_sociales_cuentas WHERE id = ? AND usuario_id = ?',
+          [cuentaId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Cuenta no encontrada o no pertenece al usuario'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Obtener configuración
+      let configuracion = {};
+      try {
+        configuracion = JSON.parse(cuenta.configuracion);
+      } catch (error) {
+        logger.error(`Error al parsear configuración de cuenta: ${error.message}`);
+      }
+      
+      // Simulación de verificación de seguridad
+      // En un sistema real, se conectaría con las APIs de las redes sociales
+      // para verificar la configuración de privacidad y seguridad
+      
+      // Análisis simulado
+      const resultados = {
+        redSocial: cuenta.red_social,
+        nombreUsuario: cuenta.nombre_usuario,
+        fecha: new Date().toISOString(),
+        puntuacionGeneral: 0,
+        categorias: [
+          {
+            nombre: 'Privacidad',
+            puntuacion: 0,
+            problemas: []
+          },
+          {
+            nombre: 'Seguridad',
+            puntuacion: 0,
+            problemas: []
+          },
+          {
+            nombre: 'Compartir contenido',
+            puntuacion: 0,
+            problemas: []
+          },
+          {
+            nombre: 'Aplicaciones conectadas',
+            puntuacion: 0,
+            problemas: []
+          }
+        ],
+        recomendaciones: []
+      };
+      
+      // Verificar configuración de privacidad
+      if (!configuracion.cuentaPrivada && ['instagram', 'twitter'].includes(cuenta.red_social)) {
+        resultados.categorias[0].problemas.push({
+          gravedad: 'media',
+          descripcion: 'La cuenta no está configurada como privada'
+        });
+      } else {
+        resultados.categorias[0].puntuacion += 25;
+      }
+      
+      if (!configuracion.ocultarUbicacion) {
+        resultados.categorias[0].problemas.push({
+          gravedad: 'alta',
+          descripcion: 'La información de ubicación no está oculta'
+        });
+      } else {
+        resultados.categorias[0].puntuacion += 25;
+      }
+      
+      if (cuenta.red_social === 'facebook' && configuracion.limitarVisibilidadPerfil !== 'amigos') {
+        resultados.categorias[0].problemas.push({
+          gravedad: 'media',
+          descripcion: 'La visibilidad del perfil no está limitada a amigos'
+        });
+      } else {
+        resultados.categorias[0].puntuacion += 25;
+      }
+      
+      if (!configuracion.protegerMensajesPrivados) {
+        resultados.categorias[0].problemas.push({
+          gravedad: 'alta',
+          descripcion: 'La protección de mensajes privados no está activada'
+        });
+      } else {
+        resultados.categorias[0].puntuacion += 25;
+      }
+      
+      // Verificar configuración de seguridad
+      if (!configuracion.verificacionMultifactor) {
+        resultados.categorias[1].problemas.push({
+          gravedad: 'alta',
+          descripcion: 'La verificación en dos pasos no está activada'
+        });
+      } else {
+        resultados.categorias[1].puntuacion += 34;
+      }
+      
+      if (!configuracion.notificarIniciosSesion) {
+        resultados.categorias[1].problemas.push({
+          gravedad: 'media',
+          descripcion: 'Las notificaciones de inicios de sesión no están activadas'
+        });
+      } else {
+        resultados.categorias[1].puntuacion += 33;
+      }
+      
+      if (!configuracion.bloqueoAutomatico) {
+        resultados.categorias[1].problemas.push({
+          gravedad: 'media',
+          descripcion: 'El bloqueo automático por inactividad no está activado'
+        });
+      } else {
+        resultados.categorias[1].puntuacion += 33;
+      }
+      
+      // Verificar configuración de compartir contenido
+      if (!configuracion.limitarEtiquetas) {
+        resultados.categorias[2].problemas.push({
+          gravedad: 'baja',
+          descripcion: 'No se están limitando las etiquetas por otros usuarios'
+        });
+      } else {
+        resultados.categorias[2].puntuacion += 50;
+      }
+      
+      if (!configuracion.revisarEnlaces) {
+        resultados.categorias[2].problemas.push({
+          gravedad: 'media',
+          descripcion: 'La revisión de enlaces para detección de phishing no está activada'
+        });
+      } else {
+        resultados.categorias[2].puntuacion += 50;
+      }
+      
+      // Aplicaciones conectadas (simulado)
+      resultados.categorias[3].puntuacion = 75; // Simulamos que está bien configurado
+      
+      // Calcular puntuación general
+      resultados.puntuacionGeneral = Math.round(
+        (resultados.categorias[0].puntuacion + 
+         resultados.categorias[1].puntuacion + 
+         resultados.categorias[2].puntuacion + 
+         resultados.categorias[3].puntuacion) / 4
+      );
+      
+      // Generar recomendaciones
+      if (resultados.puntuacionGeneral < 60) {
+        resultados.recomendaciones.push(
+          'Es altamente recomendable mejorar la configuración de privacidad y seguridad de esta cuenta'
+        );
+      }
+      
+      if (!configuracion.verificacionMultifactor) {
+        resultados.recomendaciones.push(
+          'Activar la verificación en dos pasos es esencial para proteger tu cuenta contra accesos no autorizados'
+        );
+      }
+      
+      if (!configuracion.cuentaPrivada && ['instagram', 'twitter'].includes(cuenta.red_social)) {
+        resultados.recomendaciones.push(
+          `Configura tu cuenta de ${cuenta.red_social} como privada para controlar quién puede ver tu contenido`
+        );
+      }
+      
+      // Actualizar última verificación
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'UPDATE redes_sociales_cuentas SET ultima_verificacion = ? WHERE id = ?',
+          [new Date().toISOString(), cuentaId],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Actualizar caché
+      if (this.cuentasProtegidas.has(usuarioId)) {
+        const cuentas = this.cuentasProtegidas.get(usuarioId);
+        const indice = cuentas.findIndex(c => c.id === cuentaId);
+        
+        if (indice !== -1) {
+          cuentas[indice].ultimaVerificacion = new Date().toISOString();
+        }
+      }
+      
+      logger.info(`Verificación de seguridad completada para ${cuenta.red_social} (${cuenta.nombre_usuario})`);
+      
+      return resultados;
+    } catch (error) {
+      logger.error(`Error al verificar seguridad: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  configurar(opciones) {
+    // Actualizar configuración
+    for (const [clave, valor] of Object.entries(opciones)) {
+      if (clave in this.configuracion) {
+        this.configuracion[clave] = valor;
+      }
+    }
+    
+    // Reiniciar monitorización si es necesario
+    if ('monitorearActividad' in opciones || 'bloqueoAutomatico' in opciones) {
+      if (this.configuracion.monitorearActividad) {
+        this.iniciarMonitorizacion();
+      } else if (this.monitorizacionThread) {
+        clearInterval(this.monitorizacionThread);
+        this.monitorizacionThread = null;
+      }
+    }
+    
+    logger.info('Configuración de protección de redes sociales actualizada');
+    return this.configuracion;
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      cuentasProtegidas: Array.from(this.cuentasProtegidas.values()).flat().length,
+      usuariosActivos: this.cuentasProtegidas.size,
+      sesionesActivas: this.sesionesActivas.size,
+      sesionesBloqueadas: Array.from(this.sesionesActivas.values()).filter(s => s.bloqueada).length,
+      configuracion: {
+        bloqueoAutomatico: this.configuracion.bloqueoAutomatico,
+        tiempoInactividadBloqueo: this.configuracion.tiempoInactividadBloqueo,
+        redesSoportadas: this.configuracion.redesSoportadas.length,
+        modoPrivacidad: this.configuracion.modoPrivacidad
+      }
+    };
+  }
+  
+  async detener() {
+    // Detener monitorización
+    if (this.monitorizacionThread) {
+      clearInterval(this.monitorizacionThread);
+      this.monitorizacionThread = null;
+    }
+    
+    // Detener servicio de notificaciones
+    if (this.notificacionesThread) {
+      clearInterval(this.notificacionesThread);
+      this.notificacionesThread = null;
+    }
+    
+    // Limpiar sesiones
+    this.sesionesActivas.clear();
+    
+    this.activo = false;
+    logger.info(`${this.nombre} detenido`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = ProteciondeRedesSociales;

@@ -1,0 +1,337 @@
+MÓDULO: FIREWALL AVANZADO
+// ========================================================
+
+class FirewallAvanzado {
+  constructor() {
+    this.nombre = 'Firewall Avanzado';
+    this.activo = false;
+    this.reglas = [];
+    this.conexionesActivas = [];
+    this.modoBloqueo = 'inteligente'; // inteligente, estricto, permisivo
+    this.puertosAbiertos = [];
+    this.listaBlanca = [];
+    this.listaNegra = [];
+  }
+  
+  inicializar() {
+    // Cargar reglas predeterminadas
+    this.cargarReglasPredeterminadas();
+    
+    // Activar el firewall
+    this.activo = true;
+    console.log(`${this.nombre} inicializado`);
+    
+    // Iniciar monitoreo de conexiones
+    this.iniciarMonitoreoConexiones();
+    
+    return true;
+  }
+  
+  cargarReglasPredeterminadas() {
+    // Reglas básicas de seguridad
+    this.reglas = [
+      {
+        id: 'fw-001',
+        nombre: 'Bloquear tráfico sospechoso',
+        descripcion: 'Bloquea cualquier tráfico que muestre patrones sospechosos',
+        accion: 'bloquear',
+        condicion: 'trafico_sospechoso === true',
+        prioridad: 1,
+        activa: true
+      },
+      {
+        id: 'fw-002',
+        nombre: 'Permitir HTTPS saliente',
+        descripcion: 'Permite conexiones HTTPS salientes',
+        accion: 'permitir',
+        condicion: 'protocolo === "https" && direccion === "saliente"',
+        prioridad: 2,
+        activa: true
+      },
+      {
+        id: 'fw-003',
+        nombre: 'Permitir HTTP saliente',
+        descripcion: 'Permite conexiones HTTP salientes',
+        accion: 'permitir',
+        condicion: 'protocolo === "http" && direccion === "saliente"',
+        prioridad: 3,
+        activa: true
+      },
+      {
+        id: 'fw-004',
+        nombre: 'Bloquear telnet',
+        descripcion: 'Bloquea todo tráfico telnet por inseguro',
+        accion: 'bloquear',
+        condicion: 'protocolo === "telnet"',
+        prioridad: 1,
+        activa: true
+      },
+      {
+        id: 'fw-005',
+        nombre: 'Limitar conexiones por IP',
+        descripcion: 'Limita el número de conexiones desde una misma IP',
+        accion: 'limitar',
+        condicion: 'conexiones_por_ip > 100',
+        prioridad: 2,
+        activa: true
+      }
+    ];
+    
+    console.log(`${this.reglas.length} reglas de firewall cargadas`);
+  }
+  
+  agregarRegla(regla) {
+    // Validar que la regla tenga todos los campos necesarios
+    const camposNecesarios = ['nombre', 'accion', 'condicion', 'prioridad'];
+    
+    for (const campo of camposNecesarios) {
+      if (!(campo in regla)) {
+        console.error(`Error: La regla debe tener un campo "${campo}"`);
+        return false;
+      }
+    }
+    
+    // Generar ID si no existe
+    if (!regla.id) {
+      regla.id = `fw-${Date.now()}`;
+    }
+    
+    // Establecer a activa por defecto
+    if (regla.activa === undefined) {
+      regla.activa = true;
+    }
+    
+    // Agregar la regla
+    this.reglas.push(regla);
+    
+    console.log(`Regla "${regla.nombre}" agregada correctamente`);
+    
+    // Notificar a través del eventBus
+    if (BlofyDefender.eventBus) {
+      BlofyDefender.eventBus.publicar('firewall:regla:nueva', {
+        id: regla.id,
+        nombre: regla.nombre
+      });
+    }
+    
+    return true;
+  }
+  
+  eliminarRegla(id) {
+    const indiceRegla = this.reglas.findIndex(r => r.id === id);
+    
+    if (indiceRegla === -1) {
+      console.error(`Error: No se encontró ninguna regla con ID "${id}"`);
+      return false;
+    }
+    
+    // Eliminar la regla
+    const reglaEliminada = this.reglas.splice(indiceRegla, 1)[0];
+    console.log(`Regla "${reglaEliminada.nombre}" eliminada correctamente`);
+    
+    return true;
+  }
+  
+  evaluarConexion(conexion) {
+    if (!this.activo) {
+      return { permitida: true, mensaje: "Firewall inactivo" };
+    }
+    
+    // Verificar lista negra
+    if (this.listaNegra.includes(conexion.ip)) {
+      return { permitida: false, mensaje: "IP en lista negra" };
+    }
+    
+    // Verificar lista blanca
+    if (this.listaBlanca.includes(conexion.ip)) {
+      return { permitida: true, mensaje: "IP en lista blanca" };
+    }
+    
+    // Ordenar reglas por prioridad
+    const reglasActivas = this.reglas
+      .filter(r => r.activa)
+      .sort((a, b) => a.prioridad - b.prioridad);
+    
+    // Evaluar cada regla
+    for (const regla of reglasActivas) {
+      // Aquí se evaluaría la condición de la regla contra la conexión
+      // En una implementación real, se usaría un motor de evaluación de expresiones
+      const condicionCumplida = this.evaluarCondicion(regla.condicion, conexion);
+      
+      if (condicionCumplida) {
+        if (regla.accion === 'bloquear') {
+          return { permitida: false, regla: regla.id, mensaje: regla.nombre };
+        } else if (regla.accion === 'permitir') {
+          return { permitida: true, regla: regla.id, mensaje: regla.nombre };
+        } else if (regla.accion === 'limitar') {
+          // Implementación de limitación
+          return { permitida: true, limitada: true, regla: regla.id, mensaje: regla.nombre };
+        } else if (regla.accion === 'registrar') {
+          // Solo registrar la conexión, seguir evaluando
+          console.log(`[FIREWALL LOG] Conexión registrada según regla ${regla.id}: ${JSON.stringify(conexion)}`);
+        }
+      }
+    }
+    
+    // Si llegamos aquí, aplicar política predeterminada según el modo
+    if (this.modoBloqueo === 'estricto') {
+      return { permitida: false, mensaje: "Política predeterminada (modo estricto)" };
+    } else if (this.modoBloqueo === 'permisivo') {
+      return { permitida: true, mensaje: "Política predeterminada (modo permisivo)" };
+    } else {
+      // Modo inteligente - implementar lógica adicional aquí
+      return { permitida: true, mensaje: "Política predeterminada (modo inteligente)" };
+    }
+  }
+  
+  evaluarCondicion(condicion, conexion) {
+    // Simulamos evaluación de condición
+    // En una implementación real, se usaría un evaluador de expresiones
+    console.log(`Evaluando condición para conexión desde ${conexion.ip}`);
+    
+    // Simulamos que 1 de cada 5 conexiones es sospechosa
+    const trafico_sospechoso = Math.random() < 0.2;
+    
+    // Variables que estarían disponibles en la evaluación
+    const protocolo = conexion.protocolo;
+    const direccion = conexion.direccion;
+    const puerto = conexion.puerto;
+    const conexiones_por_ip = Math.floor(Math.random() * 150); // Simulado
+    
+    // Evaluamos la condición (simplificado)
+    try {
+      return eval(condicion);
+    } catch (error) {
+      console.error(`Error al evaluar condición "${condicion}":`, error);
+      return false;
+    }
+  }
+  
+  iniciarMonitoreoConexiones() {
+    console.log('Iniciando monitoreo de conexiones de red');
+    
+    // Simulación de monitoreo
+    setInterval(() => {
+      if (!this.activo) return;
+      
+      // Simular una nueva conexión
+      const nuevaConexion = this.simularConexion();
+      
+      // Evaluar la conexión
+      const resultado = this.evaluarConexion(nuevaConexion);
+      
+      // Procesar el resultado
+      if (resultado.permitida) {
+        if (resultado.limitada) {
+          console.log(`Conexión limitada: ${nuevaConexion.ip}:${nuevaConexion.puerto} (${resultado.mensaje})`);
+        } else {
+          // Agregar a conexiones activas
+          this.conexionesActivas.push(nuevaConexion);
+          
+          // Limpiar conexiones antiguas (simulado)
+          if (this.conexionesActivas.length > 100) {
+            this.conexionesActivas.shift();
+          }
+        }
+      } else {
+        console.log(`Conexión bloqueada: ${nuevaConexion.ip}:${nuevaConexion.puerto} (${resultado.mensaje})`);
+        
+        // Notificar a través del eventBus
+        if (BlofyDefender.eventBus) {
+          BlofyDefender.eventBus.publicar('amenaza:bloqueada', {
+            tipo: 'conexión sospechosa',
+            detalles: `IP: ${nuevaConexion.ip}, Puerto: ${nuevaConexion.puerto}, Protocolo: ${nuevaConexion.protocolo}`,
+            regla: resultado.regla
+          });
+        }
+      }
+    }, 5000); // Cada 5 segundos
+  }
+  
+  simularConexion() {
+    // Generar una IP aleatoria
+    const ip = `${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`;
+    
+    // Puertos comunes
+    const puertosComunes = [
+      80,   // HTTP
+      443,  // HTTPS
+      22,   // SSH
+      21,   // FTP
+      25,   // SMTP
+      110,  // POP3
+      143,  // IMAP
+      3306, // MySQL
+      3389, // RDP
+      23    // Telnet
+    ];
+    
+    // Protocolos
+    const protocolos = ['http', 'https', 'ftp', 'ssh', 'smtp', 'telnet', 'rdp'];
+    
+    // Generar conexión aleatoria
+    return {
+      ip,
+      puerto: puertosComunes[Math.floor(Math.random() * puertosComunes.length)],
+      protocolo: protocolos[Math.floor(Math.random() * protocolos.length)],
+      direccion: Math.random() > 0.5 ? 'entrante' : 'saliente',
+      timestamp: new Date().toISOString()
+    };
+  }
+  
+  agregarAListaNegra(ip) {
+    if (this.listaNegra.includes(ip)) {
+      console.log(`La IP ${ip} ya está en la lista negra`);
+      return false;
+    }
+    
+    this.listaNegra.push(ip);
+    console.log(`IP ${ip} agregada a la lista negra`);
+    return true;
+  }
+  
+  agregarAListaBlanca(ip) {
+    if (this.listaBlanca.includes(ip)) {
+      console.log(`La IP ${ip} ya está en la lista blanca`);
+      return false;
+    }
+    
+    this.listaBlanca.push(ip);
+    console.log(`IP ${ip} agregada a la lista blanca`);
+    return true;
+  }
+  
+  configurar(opciones) {
+    if ('modoBloqueo' in opciones) {
+      const modosValidos = ['inteligente', 'estricto', 'permisivo'];
+      if (modosValidos.includes(opciones.modoBloqueo)) {
+        this.modoBloqueo = opciones.modoBloqueo;
+      } else {
+        console.error(`Modo de bloqueo no válido: ${opciones.modoBloqueo}`);
+      }
+    }
+    
+    console.log(`Firewall configurado: modo ${this.modoBloqueo}`);
+    return true;
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      conexionesActivas: this.conexionesActivas.length,
+      reglas: this.reglas.length,
+      reglasActivas: this.reglas.filter(r => r.activa).length,
+      modoBloqueo: this.modoBloqueo,
+      ipsListaNegra: this.listaNegra.length,
+      ipsListaBlanca: this.listaBlanca.length
+    };
+  }
+  
+  detener() {
+    this.activo = false;
+    console.log(`${this.nombre} detenido`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = FirewallAvanzado;

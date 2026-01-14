@@ -1,0 +1,376 @@
+/ ========================================================
+// MÓDULO: DETECTOR DE INTRUSIONES
+// ========================================================
+
+class DetectorIntrusiones {
+  constructor() {
+    this.nombre = 'Sistema de Detección de Intrusiones';
+    this.activo = false;
+    this.patrones = [];
+    this.alertasRecientes = [];
+    this.nivelSensibilidad = 'medio'; // bajo, medio, alto
+    this.modoAprendizaje = false;
+    this.comportamientoNormal = new Map(); // Almacena patrones de comportamiento normal
+    this.ultimoAnalisis = null;
+  }
+  
+  inicializar() {
+    // Cargar patrones predeterminados
+    this.cargarPatronesPredeterminados();
+    
+    // Activar el detector
+    this.activo = true;
+    console.log(`${this.nombre} inicializado`);
+    
+    // Iniciar monitoreo
+    this.iniciarMonitoreo();
+    
+    return true;
+  }
+  
+  cargarPatronesPredeterminados() {
+    this.patrones = [
+      {
+        id: 'ids-001',
+        nombre: 'Fuerza bruta SSH',
+        descripcion: 'Detecta intentos de fuerza bruta en SSH',
+        tipo: 'ataque',
+        firmas: ['multiple_ssh_failures', 'rapid_ssh_attempts'],
+        nivelAlerta: 'alto',
+        activo: true
+      },
+      {
+        id: 'ids-002',
+        nombre: 'Escaneo de puertos',
+        descripcion: 'Detecta escaneos de puertos',
+        tipo: 'reconocimiento',
+        firmas: ['multiple_port_attempts', 'sequential_port_scan'],
+        nivelAlerta: 'medio',
+        activo: true
+      },
+      {
+        id: 'ids-003',
+        nombre: 'Inyección SQL',
+        descripcion: 'Detecta intentos de inyección SQL',
+        tipo: 'ataque',
+        firmas: ['sql_pattern', 'sql_error_response'],
+        nivelAlerta: 'alto',
+        activo: true
+      },
+      {
+        id: 'ids-004',
+        nombre: 'Cross-Site Scripting',
+        descripcion: 'Detecta intentos de XSS',
+        tipo: 'ataque',
+        firmas: ['script_tags', 'javascript_uri', 'event_handlers'],
+        nivelAlerta: 'alto',
+        activo: true
+      },
+      {
+        id: 'ids-005',
+        nombre: 'Acceso a archivos sensibles',
+        descripcion: 'Detecta intentos de acceso a archivos sensibles',
+        tipo: 'ataque',
+        firmas: ['path_traversal', 'sensitive_file_access'],
+        nivelAlerta: 'medio',
+        activo: true
+      }
+    ];
+    
+    console.log(`${this.patrones.length} patrones de detección cargados`);
+  }
+  
+  agregarPatron(patron) {
+    // Validar que el patrón tenga todos los campos necesarios
+    const camposNecesarios = ['nombre', 'tipo', 'firmas', 'nivelAlerta'];
+    
+    for (const campo of camposNecesarios) {
+      if (!(campo in patron)) {
+        console.error(`Error: El patrón debe tener un campo "${campo}"`);
+        return false;
+      }
+    }
+    
+    // Generar ID si no existe
+    if (!patron.id) {
+      patron.id = `ids-${Date.now()}`;
+    }
+    
+    // Establecer a activo por defecto
+    if (patron.activo === undefined) {
+      patron.activo = true;
+    }
+    
+    // Agregar el patrón
+    this.patrones.push(patron);
+    
+    console.log(`Patrón "${patron.nombre}" agregado correctamente`);
+    return true;
+  }
+  
+  eliminarPatron(id) {
+    const indicePatron = this.patrones.findIndex(p => p.id === id);
+    
+    if (indicePatron === -1) {
+      console.error(`Error: No se encontró ningún patrón con ID "${id}"`);
+      return false;
+    }
+    
+    // Eliminar el patrón
+    const patronEliminado = this.patrones.splice(indicePatron, 1)[0];
+    console.log(`Patrón "${patronEliminado.nombre}" eliminado correctamente`);
+    
+    return true;
+  }
+  
+  iniciarMonitoreo() {
+    console.log('Iniciando monitoreo de intrusiones');
+    
+    // Simulación de monitoreo
+    setInterval(() => {
+      if (!this.activo) return;
+      
+      // Simular un evento
+      const evento = this.simularEvento();
+      
+      // Analizar el evento
+      this.analizarEvento(evento);
+      
+    }, 3000); // Cada 3 segundos
+  }
+  
+  simularEvento() {
+    // Tipos de eventos
+    const tiposEvento = [
+      'login',
+      'logout',
+      'file_access',
+      'network_connection',
+      'process_start',
+      'database_query',
+      'api_request',
+      'authentication'
+    ];
+    
+    // Generar evento aleatorio
+    const tipoIndice = Math.floor(Math.random() * tiposEvento.length);
+    const evento = {
+      tipo: tiposEvento[tipoIndice],
+      timestamp: new Date().toISOString(),
+      usuario: `usuario${Math.floor(Math.random() * 10)}`,
+      ip: `${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`,
+      resultado: Math.random() > 0.8 ? 'fallo' : 'éxito',
+      detalles: {}
+    };
+    
+    // Agregar detalles específicos según el tipo de evento
+    switch (evento.tipo) {
+      case 'login':
+        evento.detalles = {
+          metodo: ['password', 'sso', 'otp', 'certificate'][Math.floor(Math.random() * 4)],
+          plataforma: ['web', 'mobile', 'desktop'][Math.floor(Math.random() * 3)]
+        };
+        break;
+      case 'file_access':
+        evento.detalles = {
+          ruta: ['/etc/passwd', '/var/log/auth.log', '/home/user/documents', '/var/www/html/index.php'][Math.floor(Math.random() * 4)],
+          operacion: ['read', 'write', 'delete', 'execute'][Math.floor(Math.random() * 4)]
+        };
+        break;
+      case 'network_connection':
+        evento.detalles = {
+          protocolo: ['http', 'https', 'ftp', 'ssh', 'smtp'][Math.floor(Math.random() * 5)],
+          puerto: [80, 443, 22, 21, 25][Math.floor(Math.random() * 5)],
+          direccion: Math.random() > 0.5 ? 'entrante' : 'saliente'
+        };
+        break;
+      case 'database_query':
+        evento.detalles = {
+          tipo: ['select', 'insert', 'update', 'delete'][Math.floor(Math.random() * 4)],
+          tabla: ['usuarios', 'productos', 'ventas', 'logs'][Math.floor(Math.random() * 4)],
+          query: Math.random() < 0.1 ? "SELECT * FROM usuarios WHERE nombre = 'admin' OR '1'='1'" : "SELECT * FROM usuarios WHERE id = 1"
+        };
+        break;
+    }
+    
+    return evento;
+  }
+  
+  analizarEvento(evento) {
+    // Si está en modo aprendizaje, registrar como comportamiento normal
+    if (this.modoAprendizaje) {
+      this.registrarComportamientoNormal(evento);
+      return;
+    }
+    
+    // Verificar si el evento coincide con algún patrón de intrusión
+    const patronesActivos = this.patrones.filter(p => p.activo);
+    
+    for (const patron of patronesActivos) {
+      const coincide = this.verificarCoincidencia(evento, patron);
+      
+      if (coincide) {
+        // Crear alerta
+        const alerta = {
+          id: `alerta-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          evento,
+          patron: patron.id,
+          nombrePatron: patron.nombre,
+          nivelAlerta: patron.nivelAlerta,
+          detalles: `Posible ${patron.tipo} detectado: ${patron.descripcion}`
+        };
+        
+        // Agregar a alertas recientes
+        this.alertasRecientes.push(alerta);
+        if (this.alertasRecientes.length > 100) {
+          this.alertasRecientes.shift(); // Mantener solo las 100 más recientes
+        }
+        
+        console.log(`[ALERTA IDS] ${alerta.nivelAlerta.toUpperCase()}: ${alerta.nombrePatron}`);
+        console.log(`Detalles: ${JSON.stringify(evento)}`);
+        
+        // Notificar a través del eventBus
+        if (BlofyDefender.eventBus) {
+          BlofyDefender.eventBus.publicar('intrusion:detectada', {
+            id: alerta.id,
+            tipo: patron.tipo,
+            nivel: alerta.nivelAlerta,
+            nombre: alerta.nombrePatron,
+            detalles: JSON.stringify(evento)
+          });
+          
+          // También publicar como amenaza
+          BlofyDefender.eventBus.publicar('amenaza:detectada', {
+            tipo: 'intrusión',
+            detalles: `${alerta.nombrePatron}: ${JSON.stringify(evento)}`
+          });
+        }
+      }
+    }
+  }
+  
+  verificarCoincidencia(evento, patron) {
+    // Simulación simplificada de verificación de coincidencia
+    // En un sistema real, esto sería mucho más complejo
+    
+    // Para SQL Injection
+    if (patron.id === 'ids-003' && evento.tipo === 'database_query') {
+      if (evento.detalles.query && evento.detalles.query.toLowerCase().includes("'='")) {
+        return true;
+      }
+    }
+    
+    // Para acceso a archivos sensibles
+    if (patron.id === 'ids-005' && evento.tipo === 'file_access') {
+      if (evento.detalles.ruta && (
+        evento.detalles.ruta.includes('/etc/passwd') || 
+        evento.detalles.ruta.includes('/.env')
+      )) {
+        return true;
+      }
+    }
+    
+    // Para fuerza bruta
+    if (patron.id === 'ids-001' && evento.tipo === 'login') {
+      if (evento.resultado === 'fallo') {
+        // Simulamos detección de múltiples intentos
+        if (Math.random() < 0.1) {
+          return true;
+        }
+      }
+    }
+    
+    // Simular detección aleatoria (para demostración)
+    return Math.random() < 0.05; // 5% de probabilidad
+  }
+  
+  registrarComportamientoNormal(evento) {
+    const clave = `${evento.tipo}:${evento.usuario}`;
+    
+    if (!this.comportamientoNormal.has(clave)) {
+      this.comportamientoNormal.set(clave, []);
+    }
+    
+    const comportamientos = this.comportamientoNormal.get(clave);
+    comportamientos.push({
+      timestamp: evento.timestamp,
+      ip: evento.ip,
+      resultado: evento.resultado,
+      detalles: evento.detalles
+    });
+    
+    // Limitar el número de eventos almacenados
+    if (comportamientos.length > 100) {
+      comportamientos.shift();
+    }
+    
+    console.log(`Comportamiento normal registrado para ${clave}`);
+  }
+  
+  iniciarModoAprendizaje(duracion = 3600) {
+    this.modoAprendizaje = true;
+    console.log(`Modo aprendizaje iniciado por ${duracion} segundos`);
+    
+    // Programar finalización
+    setTimeout(() => {
+      this.modoAprendizaje = false;
+      console.log('Modo aprendizaje finalizado');
+      console.log(`Se han registrado patrones para ${this.comportamientoNormal.size} combinaciones de usuario/tipo`);
+    }, duracion * 1000);
+  }
+  
+  analizarComportamientoAnormal() {
+    console.log('Iniciando análisis de comportamiento anormal...');
+    
+    // Análisis simulado
+    setTimeout(() => {
+      const anomalias = Math.floor(Math.random() * 5);
+      console.log(`Análisis completado. Se encontraron ${anomalias} anomalías potenciales.`);
+      
+      this.ultimoAnalisis = new Date().toISOString();
+      
+      // Notificar resultados
+      if (anomalias > 0 && BlofyDefender.eventBus) {
+        BlofyDefender.eventBus.publicar('sistema:alerta', {
+          tipo: 'análisis de anomalías',
+          detalles: `Se detectaron ${anomalias} comportamientos anómalos potenciales.`
+        });
+      }
+    }, 2000);
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      patrones: this.patrones.length,
+      patronesActivos: this.patrones.filter(p => p.activo).length,
+      alertasRecientes: this.alertasRecientes.length,
+      nivelSensibilidad: this.nivelSensibilidad,
+      modoAprendizaje: this.modoAprendizaje,
+      comportamientosRegistrados: this.comportamientoNormal.size,
+      ultimoAnalisis: this.ultimoAnalisis
+    };
+  }
+  
+  configurar(opciones) {
+    if ('nivelSensibilidad' in opciones) {
+      const nivelesValidos = ['bajo', 'medio', 'alto'];
+      if (nivelesValidos.includes(opciones.nivelSensibilidad)) {
+        this.nivelSensibilidad = opciones.nivelSensibilidad;
+      } else {
+        console.error(`Nivel de sensibilidad no válido: ${opciones.nivelSensibilidad}`);
+      }
+    }
+    
+    console.log(`IDS configurado: sensibilidad ${this.nivelSensibilidad}`);
+    return true;
+  }
+  
+  detener() {
+    this.activo = false;
+    console.log(`${this.nombre} detenido`);
+    return true;
+  }
+}
+// Exportar la clase
+module.exports = Detectordeintrusiones;

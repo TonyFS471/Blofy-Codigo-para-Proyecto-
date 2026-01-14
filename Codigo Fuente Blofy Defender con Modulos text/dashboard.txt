@@ -1,0 +1,287 @@
+/* Dashboard Styles */
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-auto-rows: minmax(200px, auto);
+  gap: 20px;
+}
+
+.grid-item {
+  min-height: 200px;
+}
+
+.grid-item.security-score, .grid-item.modules-status {
+  grid-row: span 1;
+}
+
+.grid-item.recent-activity, .grid-item.system-info {
+  grid-row: span 1;
+}
+
+/* Security Score */
+.score-circle {
+  position: relative;
+  width: 100px;
+  height: 100px;
+  margin-right: 20px;
+}
+
+.score-circle svg {
+  width: 100%;
+  height: 100%;
+}
+
+.score-bg {
+  fill: none;
+  stroke: #444;
+  stroke-width: 2.8;
+}
+
+.score-fill {
+  fill: none;
+  stroke: var(--accent-color);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+}
+
+.score-text {
+  font-size: 10px;
+  fill: var(--text-color);
+  font-weight: bold;
+  text-anchor: middle;
+}
+
+.score-details h3 {
+  font-size: 18px;
+  margin-bottom: 5px;
+}
+
+.score-details p {
+  color: var(--text-secondary);
+}
+
+.card-body {
+  display: flex;
+  align-items: center;
+}
+
+/* Module List */
+.module-list {
+  list-style: none;
+  padding: 0;
+}
+
+.module-item {
+  display: flex;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.module-item:last-child {
+  border-bottom: none;
+}
+
+.module-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 15px;
+}
+
+.module-icon.firewall {
+  background-color: var(--info-color);
+}
+
+.module-icon.ids {
+  background-color: var(--success-color);
+}
+
+.module-icon.antivirus {
+  background-color: var(--danger-color);
+}
+
+.module-icon.network {
+  background-color: var(--warning-color);
+}
+
+.module-details {
+  flex: 1;
+}
+
+.module-name {
+  display: block;
+  font-weight: 500;
+}
+
+.module-status {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.module-status.active {
+  color: var(--success-color);
+}
+
+.module-status.warning {
+  color: var(--warning-color);
+}
+
+.module-status.error {
+  color: var(--danger-color);
+}
+
+/* Info List */
+.info-list {
+  list-style: none;
+  padding: 0;
+}
+
+.info-list li {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.info-list li:last-child {
+  border-bottom: none;
+}
+
+.info-label {
+  color: var(--text-secondary);
+}
+
+.info-value {
+  font-weight: 500;
+}
+
+/* Scan Results */
+.scan-status {
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.scan-results-container, .firewall-status-container, .network-container {
+  margin-top: 20px;
+}
+
+.results-placeholder, .firewall-status-indicator, .network-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 30px;
+  text-align: center;
+}
+
+/* Firewall Status */
+.status-icon {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 15px;
+}
+
+.status-icon.active {
+  background-color: rgba(76, 175, 80, 0.1);
+}
+
+.status-icon.active svg {
+  color: var(--success-color);
+}
+
+.status-icon.inactive {
+  background-color: rgba(244, 67, 54, 0.1);
+}
+
+.status-icon.inactive svg {
+  color: var(--danger-color);
+}
+
+.status-icon.unknown {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.status-icon.unknown svg {
+  color: var(--text-secondary);
+}
+
+.status-text {
+  margin-bottom: 15px;
+}
+
+.firewall-output {
+  margin-top: 20px;
+  background-color: #222;
+  border-radius: 4px;
+  padding: 10px;
+  font-family: 'Consolas', monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+/* Malware Protection */
+.malware-protection {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.protection-status {
+  display: flex;
+  align-items: center;
+}
+
+.protection-icon {
+  margin-right: 20px;
+}
+
+.protection-text h4 {
+  margin-bottom: 5px;
+}
+
+.protection-details {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 15px;
+}
+
+.detail-item {
+  background-color: rgba(255, 255, 255, 0.05);
+  padding: 10px;
+  border-radius: 4px;
+}
+
+.detail-label {
+  display: block;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 5px;
+}
+
+.detail-value {
+  font-weight: 500;
+}
+
+/* Network Section */
+.network-details {
+  min-height: 200px;
+}
+
+/* Responsive */
+@media (max-width: 1200px) {
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+}

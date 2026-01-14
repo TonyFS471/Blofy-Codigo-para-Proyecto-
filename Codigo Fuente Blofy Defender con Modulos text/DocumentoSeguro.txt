@@ -1,0 +1,783 @@
+// ========================================================
+// MÓDULO: DOCUMENTO SEGURO
+// ========================================================
+
+class DocumentoSeguro {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Documento Seguro';
+    this.activo = false;
+    this.configuracion = sistema.configuracion.documentoSeguro;
+    
+    // Directorios y rutas
+    this.directorio = `${sistema.configuracion.general.directorioDatos}/documentos`;
+    this.directorioClaves = `${sistema.configuracion.general.directorioDatos}/claves`;
+    
+    // Estado del módulo
+    this.documentos = new Map();
+    this.sesionesVisualizacion = new Map();
+    this.intentosAcceso = new Map();
+  }
+  
+  async inicializar() {
+    try {
+      // Crear directorios necesarios
+      if (!fs.existsSync(this.directorio)) {
+        fs.mkdirSync(this.directorio, { recursive: true });
+      }
+      
+      if (!fs.existsSync(this.directorioClaves)) {
+        fs.mkdirSync(this.directorioClaves, { recursive: true });
+      }
+      
+      // Cargar registro de documentos
+      await this.cargarRegistroDocumentos();
+      
+      this.activo = true;
+      logger.info(`${this.nombre} inicializado correctamente`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}: ${error}`);
+      return false;
+    }
+  }
+  
+  async cargarRegistroDocumentos() {
+    try {
+      const rutaRegistro = `${this.directorio}/registro.json`;
+      
+      if (fs.existsSync(rutaRegistro)) {
+        const datos = JSON.parse(fs.readFileSync(rutaRegistro, 'utf8'));
+        
+        // Convertir a Map
+        this.documentos.clear();
+        for (const [id, doc] of Object.entries(datos)) {
+          this.documentos.set(id, doc);
+        }
+        
+        logger.info(`Registro de documentos cargado: ${this.documentos.size} documentos`);
+      } else {
+        logger.info("No se encontró registro de documentos, se creará uno nuevo");
+        this.documentos.clear();
+        this.guardarRegistroDocumentos();
+      }
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al cargar registro de documentos: ${error}`);
+      return false;
+    }
+  }
+  
+  guardarRegistroDocumentos() {
+    try {
+      const rutaRegistro = `${this.directorio}/registro.json`;
+      
+      // Convertir Map a objeto para guardar como JSON
+      const datos = {};
+      for (const [id, doc] of this.documentos.entries()) {
+        datos[id] = doc;
+      }
+      
+      fs.writeFileSync(rutaRegistro, JSON.stringify(datos, null, 2));
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al guardar registro de documentos: ${error}`);
+      return false;
+    }
+  }
+  
+  async protegerDocumento(rutaDocumento, opciones = {}) {
+    try {
+      // Verificar que el archivo existe
+      if (!fs.existsSync(rutaDocumento)) {
+        return {
+          exito: false,
+          mensaje: "Archivo no encontrado"
+        };
+      }
+      
+      const nombreArchivo = path.basename(rutaDocumento);
+      const extension = path.extname(rutaDocumento);
+      const nombre = path.basename(rutaDocumento, extension);
+      
+      // Generar ID único para el documento
+      const id = `doc_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      
+      // Leer información de red si está configurado
+      const infoRed = this.obtenerInfoRed();
+      
+      // Generar clave de encriptación
+      const claveEncriptacion = crypto.randomBytes(32);
+      const iv = crypto.randomBytes(16);
+      
+      // Leer contenido del archivo
+      const contenido = fs.readFileSync(rutaDocumento);
+      
+      // Encriptar contenido
+      const contenidoEncriptado = this.encriptarDatos(contenido, claveEncriptacion, iv);
+      
+      // Generar nombre para archivo protegido
+      const nombreProtegido = `${nombre}_protected${extension}.blofy`;
+      const rutaProtegida = `${this.directorio}/${nombreProtegido}`;
+      
+      // Guardar archivo encriptado
+      fs.writeFileSync(rutaProtegida, contenidoEncriptado);
+      
+      // Guardar clave de encriptación de forma segura
+      const rutaClave = `${this.directorioClaves}/${id}.key`;
+      fs.writeFileSync(rutaClave, JSON.stringify({
+        key: claveEncriptacion.toString('hex'),
+        iv: iv.toString('hex')
+      }));
+      
+      // Crear registro del documento
+      const documento = {
+        id,
+        nombre: nombreArchivo,
+        nombreProtegido,
+        rutaOriginal: rutaDocumento,
+        rutaProtegida,
+        fechaProteccion: new Date().toISOString(),
+        tamano: contenido.length,
+        extension,
+        propietario: this.sistema.estado.usuarioActual || "sistema",
+        infoRed: this.configuracion.incluirIdentificadorRed ? infoRed : null,
+        intentosAcceso: 0,
+        ultimoAcceso: null,
+        permisos: opciones.permisos || [],
+        configuracion: {
+          validarMac: opciones.validarMac !== undefined ? opciones.validarMac : this.configuracion.validarMac,
+          validarIp: opciones.validarIp !== undefined ? opciones.validarIp : this.configuracion.validarIp,
+          autodestruirIntentos: opciones.autodestruirIntentos || this.configuracion.autodestruirIntentos,
+          permitirVisualizacionTemporal: opciones.permitirVisualizacionTemporal !== undefined ? 
+                                       opciones.permitirVisualizacionTemporal : 
+                                       this.configuracion.permitirVisualizacionTemporal,
+          tiempoVisualizacion: opciones.tiempoVisualizacion || this.configuracion.tiempoVisualizacion,
+          watermark: opciones.watermark !== undefined ? opciones.watermark : this.configuracion.watermark
+        }
+      };
+      
+      // Agregar a registro
+      this.documentos.set(id, documento);
+      this.guardarRegistroDocumentos();
+      
+      logger.info(`Documento protegido: ${nombreArchivo} -> ${nombreProtegido}`);
+      
+      return {
+        exito: true,
+        mensaje: "Documento protegido correctamente",
+        id,
+        rutaProtegida
+      };
+    } catch (error) {
+      logger.error(`Error al proteger documento: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  encriptarDatos(datos, clave, iv) {
+    // Crear cipher
+    const cipher = crypto.createCipheriv('aes-256-cbc', clave, iv);
+    
+    // Encriptar datos
+    const encriptado = Buffer.concat([cipher.update(datos), cipher.final()]);
+    
+    // Crear cabecera con metadatos
+    const cabecera = Buffer.from(JSON.stringify({
+      formato: "blofy_secure_doc",
+      version: "1.0",
+      algoritmo: "aes-256-cbc",
+      timestamp: Date.now()
+    }));
+    
+    // Concatenar cabecera y datos encriptados
+    const longitudCabecera = Buffer.alloc(4);
+    longitudCabecera.writeUInt32BE(cabecera.length, 0);
+    
+    return Buffer.concat([
+      Buffer.from("BLOFY"), // Firma
+      longitudCabecera,
+      cabecera,
+      encriptado
+    ]);
+  }
+  
+  desencriptarDatos(datos, clave, iv) {
+    try {
+      // Verificar firma
+      const firma = datos.slice(0, 5).toString();
+      if (firma !== "BLOFY") {
+        throw new Error("Formato de archivo inválido");
+      }
+      
+      // Leer longitud de cabecera
+      const longitudCabecera = datos.readUInt32BE(5);
+      
+      // Extraer y parsear cabecera
+      const cabecera = JSON.parse(datos.slice(9, 9 + longitudCabecera).toString());
+      
+      // Verificar versión y algoritmo
+      if (cabecera.formato !== "blofy_secure_doc" || cabecera.algoritmo !== "aes-256-cbc") {
+        throw new Error("Formato de archivo no compatible");
+      }
+      
+      // Extraer datos encriptados
+      const datosEncriptados = datos.slice(9 + longitudCabecera);
+      
+      // Desencriptar
+      const decipher = crypto.createDecipheriv('aes-256-cbc', clave, iv);
+      const desencriptado = Buffer.concat([decipher.update(datosEncriptados), decipher.final()]);
+      
+      return desencriptado;
+    } catch (error) {
+      throw new Error(`Error al desencriptar: ${error.message}`);
+    }
+  }
+  
+  obtenerInfoRed() {
+    // Obtener información de red
+    const infoRed = {
+      mac: this.obtenerMacAddress(),
+      ip: this.obtenerIpAddress(),
+      hostname: os.hostname(),
+      timestamp: Date.now()
+    };
+    
+    // Generar identificador compuesto (IMV)
+    infoRed.imv = this.generarIMV(infoRed);
+    
+    return infoRed;
+  }
+  
+  obtenerMacAddress() {
+    try {
+      // Este es un método simplificado, en una implementación real
+      // se utilizaría una biblioteca específica para la plataforma
+      const mac = crypto.createHash('md5').update(os.hostname()).digest('hex');
+      return mac.match(/.{2}/g).join(':');
+    } catch {
+      return "00:00:00:00:00:00";
+    }
+  }
+  
+  obtenerIpAddress() {
+    try {
+      // Obtener interfaces de red
+      const interfaces = os.networkInterfaces();
+      for (const interfaz of Object.values(interfaces)) {
+        for (const iface of interfaz) {
+          // Saltar direcciones no IPv4 y localhost
+          if (iface.family === 'IPv4' && !iface.internal) {
+            return iface.address;
+          }
+        }
+      }
+      return "127.0.0.1";
+    } catch {
+      return "127.0.0.1";
+    }
+  }
+  
+  generarIMV(infoRed) {
+    // Generar Identificador Múltiple de Verificación
+    // Combina MAC, IP y otros identificadores de manera encriptada
+    
+    const datos = `${infoRed.mac}|${infoRed.ip}|${infoRed.hostname}|${infoRed.timestamp}`;
+    return crypto.createHash('sha256').update(datos).digest('hex');
+  }
+  
+  verificarIMV(imvOriginal, infoRedActual) {
+    // Verificar si la identificación de red actual coincide con la original
+    const imvActual = this.generarIMV(infoRedActual);
+    
+    // En una implementación real, podríamos usar comparación más sofisticada
+    // considerando cambios válidos de IP, etc.
+    return imvOriginal === imvActual;
+  }
+  
+  verificarAccesoPermitido(documentoId) {
+    try {
+      // Verificar que el documento existe
+      if (!this.documentos.has(documentoId)) {
+        return {
+          permitido: false,
+          mensaje: "Documento no encontrado"
+        };
+      }
+      
+      const documento = this.documentos.get(documentoId);
+      
+      // Verificar si es propietario
+      const usuarioActual = this.sistema.estado.usuarioActual;
+      if (documento.propietario === usuarioActual) {
+        return {
+          permitido: true,
+          mensaje: "Usuario es propietario"
+        };
+      }
+      
+      // Verificar permisos
+      const tienePermiso = documento.permisos.some(p => 
+        p.usuario === usuarioActual && p.tipo === "lectura"
+      );
+      
+      if (tienePermiso) {
+        return {
+          permitido: true,
+          mensaje: "Usuario tiene permiso"
+        };
+      }
+      
+      return {
+        permitido: false,
+        mensaje: "Acceso denegado"
+      };
+    } catch (error) {
+      logger.error(`Error al verificar acceso: ${error}`);
+      return {
+        permitido: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  async accederDocumento(documentoId) {
+    try {
+      // Verificar que el documento existe
+      if (!this.documentos.has(documentoId)) {
+        return {
+          exito: false,
+          mensaje: "Documento no encontrado"
+        };
+      }
+      
+      const documento = this.documentos.get(documentoId);
+      
+      // Verificar que el archivo sigue existiendo
+      if (!fs.existsSync(documento.rutaProtegida)) {
+        return {
+          exito: false,
+          mensaje: "Archivo protegido no encontrado"
+        };
+      }
+      
+      // Verificar permisos
+      const verificacionAcceso = this.verificarAccesoPermitido(documentoId);
+      if (!verificacionAcceso.permitido) {
+        // Incrementar contador de intentos fallidos
+        documento.intentosAcceso++;
+        this.documentos.set(documentoId, documento);
+        this.guardarRegistroDocumentos();
+        
+        // Verificar si excede intentos permitidos
+        if (documento.intentosAcceso >= documento.configuracion.autodestruirIntentos) {
+          this.autodestruirDocumento(documentoId);
+          return {
+            exito: false,
+            mensaje: "Documento autodestruido por exceder intentos máximos"
+          };
+        }
+        
+        return {
+          exito: false,
+          mensaje: verificacionAcceso.mensaje,
+          intentosRestantes: documento.configuracion.autodestruirIntentos - documento.intentosAcceso
+        };
+      }
+      
+      // Verificar identificadores de red si está configurado
+      if (documento.infoRed && documento.configuracion.validarMac) {
+        const infoRedActual = this.obtenerInfoRed();
+        
+        if (documento.infoRed.mac !== infoRedActual.mac) {
+          logger.warning(`Intento de acceso desde MAC no autorizada: ${infoRedActual.mac}`);
+          return {
+            exito: false,
+            mensaje: "Dispositivo no autorizado para acceder a este documento"
+          };
+        }
+      }
+      
+      if (documento.infoRed && documento.configuracion.validarIp) {
+        const infoRedActual = this.obtenerInfoRed();
+        
+        if (documento.infoRed.ip !== infoRedActual.ip) {
+          logger.warning(`Intento de acceso desde IP no autorizada: ${infoRedActual.ip}`);
+          return {
+            exito: false,
+            mensaje: "Red no autorizada para acceder a este documento"
+          };
+        }
+      }
+      
+      // Leer clave de encriptación
+      const rutaClave = `${this.directorioClaves}/${documentoId}.key`;
+      if (!fs.existsSync(rutaClave)) {
+        return {
+          exito: false,
+          mensaje: "Clave de encriptación no encontrada"
+        };
+      }
+      
+      const datosClaves = JSON.parse(fs.readFileSync(rutaClave, 'utf8'));
+      const clave = Buffer.from(datosClaves.key, 'hex');
+      const iv = Buffer.from(datosClaves.iv, 'hex');
+      
+      // Leer archivo encriptado
+      const contenidoEncriptado = fs.readFileSync(documento.rutaProtegida);
+      
+      // Desencriptar
+      const contenidoDesencriptado = this.desencriptarDatos(contenidoEncriptado, clave, iv);
+      
+      // Si está configurado para permitir visualización temporal,
+      // guardar en directorio temporal
+      let rutaTemporal = null;
+      
+      if (documento.configuracion.permitirVisualizacionTemporal) {
+        const tempDir = `${this.sistema.configuracion.general.directorioDatos}/temp`;
+        if (!fs.existsSync(tempDir)) {
+          fs.mkdirSync(tempDir, { recursive: true });
+        }
+        
+        rutaTemporal = `${tempDir}/${documento.nombre}`;
+        fs.writeFileSync(rutaTemporal, contenidoDesencriptado);
+        
+        // Programar eliminación automática
+        const sesionId = `${documentoId}_${Date.now()}`;
+        this.sesionesVisualizacion.set(sesionId, {
+          documentoId,
+          rutaTemporal,
+          tiempoInicio: Date.now(),
+          tiempoExpiracion: Date.now() + documento.configuracion.tiempoVisualizacion * 1000
+        });
+        
+        setTimeout(() => {
+          this.eliminarVistoTemporal(sesionId);
+        }, documento.configuracion.tiempoVisualizacion * 1000);
+      }
+      
+      // Actualizar estadísticas de acceso
+      documento.ultimoAcceso = new Date().toISOString();
+      documento.intentosAcceso = 0; // Resetear contador de intentos fallidos
+      this.documentos.set(documentoId, documento);
+      this.guardarRegistroDocumentos();
+      
+      logger.info(`Documento accedido: ${documento.nombre}`);
+      
+      return {
+        exito: true,
+        mensaje: "Documento accedido correctamente",
+        contenido: contenidoDesencriptado,
+        rutaTemporal,
+        tiempoVisualizacion: documento.configuracion.tiempoVisualizacion
+      };
+    } catch (error) {
+      logger.error(`Error al acceder documento: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  eliminarVistoTemporal(sesionId) {
+    try {
+      // Verificar que la sesión existe
+      if (!this.sesionesVisualizacion.has(sesionId)) {
+        return false;
+      }
+      
+      const sesion = this.sesionesVisualizacion.get(sesionId);
+      
+      // Verificar que el archivo temporal existe
+      if (fs.existsSync(sesion.rutaTemporal)) {
+        // Eliminar archivo
+        fs.unlinkSync(sesion.rutaTemporal);
+        logger.debug(`Archivo temporal eliminado: ${sesion.rutaTemporal}`);
+      }
+      
+      // Eliminar sesión
+      this.sesionesVisualizacion.delete(sesionId);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al eliminar archivo temporal: ${error}`);
+      return false;
+    }
+  }
+  
+  autodestruirDocumento(documentoId) {
+    try {
+      // Verificar que el documento existe
+      if (!this.documentos.has(documentoId)) {
+        return false;
+      }
+      
+      const documento = this.documentos.get(documentoId);
+      
+      logger.warning(`Autodestruyendo documento por seguridad: ${documento.nombre}`);
+      
+      // Eliminar archivo encriptado
+      if (fs.existsSync(documento.rutaProtegida)) {
+        fs.unlinkSync(documento.rutaProtegida);
+      }
+      
+      // Eliminar clave
+      const rutaClave = `${this.directorioClaves}/${documentoId}.key`;
+      if (fs.existsSync(rutaClave)) {
+        fs.unlinkSync(rutaClave);
+      }
+      
+      // Eliminar del registro
+      this.documentos.delete(documentoId);
+      this.guardarRegistroDocumentos();
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al autodestruir documento: ${error}`);
+      return false;
+    }
+  }
+  
+  otorgarPermiso(documentoId, usuario, tipo = "lectura") {
+    try {
+      // Verificar que el documento existe
+      if (!this.documentos.has(documentoId)) {
+        return {
+          exito: false,
+          mensaje: "Documento no encontrado"
+        };
+      }
+      
+      const documento = this.documentos.get(documentoId);
+      
+      // Verificar que es propietario
+      if (documento.propietario !== this.sistema.estado.usuarioActual) {
+        return {
+          exito: false,
+          mensaje: "Solo el propietario puede otorgar permisos"
+        };
+      }
+      
+      // Agregar permiso
+      documento.permisos.push({
+        usuario,
+        tipo,
+        otorgado: new Date().toISOString(),
+        otorgadoPor: this.sistema.estado.usuarioActual
+      });
+      
+      // Actualizar documento
+      this.documentos.set(documentoId, documento);
+      this.guardarRegistroDocumentos();
+      
+      logger.info(`Permiso otorgado a ${usuario} para documento ${documento.nombre}`);
+      
+      return {
+        exito: true,
+        mensaje: `Permiso de ${tipo} otorgado a ${usuario}`
+      };
+    } catch (error) {
+      logger.error(`Error al otorgar permiso: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  revocarPermiso(documentoId, usuario) {
+    try {
+      // Verificar que el documento existe
+      if (!this.documentos.has(documentoId)) {
+        return {
+          exito: false,
+          mensaje: "Documento no encontrado"
+        };
+      }
+      
+      const documento = this.documentos.get(documentoId);
+      
+      // Verificar que es propietario
+      if (documento.propietario !== this.sistema.estado.usuarioActual) {
+        return {
+          exito: false,
+          mensaje: "Solo el propietario puede revocar permisos"
+        };
+      }
+      
+      // Buscar y eliminar permiso
+      const indice = documento.permisos.findIndex(p => p.usuario === usuario);
+      
+      if (indice === -1) {
+        return {
+          exito: false,
+          mensaje: `El usuario ${usuario} no tiene permisos para este documento`
+        };
+      }
+      
+      documento.permisos.splice(indice, 1);
+      
+      // Actualizar documento
+      this.documentos.set(documentoId, documento);
+      this.guardarRegistroDocumentos();
+      
+      logger.info(`Permiso revocado a ${usuario} para documento ${documento.nombre}`);
+      
+      return {
+        exito: true,
+        mensaje: `Permiso revocado a ${usuario}`
+      };
+    } catch (error) {
+      logger.error(`Error al revocar permiso: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  listarDocumentos(soloPropio = false) {
+    try {
+      const usuarioActual = this.sistema.estado.usuarioActual;
+      const documentos = [];
+      
+      for (const [id, doc] of this.documentos.entries()) {
+        // Filtrar por propiedad si se especifica
+        if (soloPropio && doc.propietario !== usuarioActual) {
+          continue;
+        }
+        
+        // Agregar a la lista solo la información básica
+        documentos.push({
+          id,
+          nombre: doc.nombre,
+          extension: doc.extension,
+          fechaProteccion: doc.fechaProteccion,
+          propietario: doc.propietario,
+          tamano: doc.tamano,
+          ultimoAcceso: doc.ultimoAcceso
+        });
+      }
+      
+      return {
+        exito: true,
+        documentos
+      };
+    } catch (error) {
+      logger.error(`Error al listar documentos: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`,
+        documentos: []
+      };
+    }
+  }
+  
+  obtenerInfoDocumento(documentoId) {
+    try {
+      // Verificar que el documento existe
+      if (!this.documentos.has(documentoId)) {
+        return {
+          exito: false,
+          mensaje: "Documento no encontrado"
+        };
+      }
+      
+      const documento = this.documentos.get(documentoId);
+      
+      // Verificar permisos
+      const verificacionAcceso = this.verificarAccesoPermitido(documentoId);
+      if (!verificacionAcceso.permitido) {
+        return {
+          exito: false,
+          mensaje: verificacionAcceso.mensaje
+        };
+      }
+      
+      // No devolver información sensible como rutas o claves
+      const infoDocumento = {
+        id: documentoId,
+        nombre: documento.nombre,
+        extension: documento.extension,
+        fechaProteccion: documento.fechaProteccion,
+        propietario: documento.propietario,
+        tamano: documento.tamano,
+        ultimoAcceso: documento.ultimoAcceso,
+        permisos: documento.permisos.length,
+        configuracion: {
+          validarMac: documento.configuracion.validarMac,
+          validarIp: documento.configuracion.validarIp,
+          permitirVisualizacionTemporal: documento.configuracion.permitirVisualizacionTemporal,
+          tiempoVisualizacion: documento.configuracion.tiempoVisualizacion,
+          watermark: documento.configuracion.watermark
+        }
+      };
+      
+      return {
+        exito: true,
+        documento: infoDocumento
+      };
+    } catch (error) {
+      logger.error(`Error al obtener info de documento: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      totalDocumentos: this.documentos.size,
+      documentosPorUsuario: this.contarDocumentosPorUsuario(),
+      documentosPorExtension: this.contarDocumentosPorExtension(),
+      sesionesActivas: this.sesionesVisualizacion.size
+    };
+  }
+  
+  contarDocumentosPorUsuario() {
+    const conteo = {};
+    
+    for (const doc of this.documentos.values()) {
+      conteo[doc.propietario] = (conteo[doc.propietario] || 0) + 1;
+    }
+    
+    return conteo;
+  }
+  
+  contarDocumentosPorExtension() {
+    const conteo = {};
+    
+    for (const doc of this.documentos.values()) {
+      conteo[doc.extension || "sin extensión"] = (conteo[doc.extension || "sin extensión"] || 0) + 1;
+    }
+    
+    return conteo;
+  }
+  
+  async cerrar() {
+    // Eliminar archivos temporales
+    for (const sesion of this.sesionesVisualizacion.values()) {
+      if (fs.existsSync(sesion.rutaTemporal)) {
+        fs.unlinkSync(sesion.rutaTemporal);
+      }
+    }
+    
+    this.sesionesVisualizacion.clear();
+    
+    this.activo = false;
+    logger.info(`${this.nombre} cerrado correctamente`);
+    
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = DocumentoSeguro;

@@ -1,0 +1,50 @@
+/**
+ * Blofy Defender - Sistema de Ciberseguridad
+ * Módulo principal
+ */
+
+// Importar módulos necesarios (solo una vez al principio del archivo)
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+/**
+ * Clase principal del sistema Blofy Defender
+ */
+class BlofyDefenderClass {
+  /**
+   * Constructor de la clase
+   * @param {Object} configuracion - Configuración personalizada
+   */
+  constructor(configuracion = {}) {
+    this.configuracion = {
+      directorioDocumentos: path.join(process.cwd(), 'documentos_protegidos'),
+      tamanoMaximoMB: 50,
+      algoritmoEncriptacion: 'aes-256-gcm',
+      borradoSeguro: true,
+      ...configuracion
+    };
+    
+    this.sistema = null;
+    this.logger = console;
+  }
+  
+  /**
+   * Inicializa el sistema
+   */
+  inicializar() {
+    console.log(`Iniciando ${this.nombre || 'Blofy Defender'}...`);
+    return true;
+  }
+  
+  /**
+   * Detiene el sistema
+   */
+  detener() {
+    console.log(`Deteniendo ${this.nombre || 'Blofy Defender'}...`);
+    return true;
+  }
+}
+
+// Exportar para Node.js - NO crear una variable global aquí
+module.exports = BlofyDefenderClass;

@@ -1,0 +1,781 @@
+// ========================================================
+// MÓDULO: MONITOR DE RED
+// ========================================================
+
+class MonitorRed {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Monitor de Red';
+    this.activo = false;
+    this.configuracion = {
+      monitoreoActivo: true,
+      intervaloPaquetes: 1000, // milisegundos entre muestreos
+      guardadoEstadisticas: true,
+      directorioEstadisticas: './estadisticas_red',
+      monitorearPuertos: true,
+      puertosVigilados: [22, 23, 25, 80, 443, 3306, 3389, 8080, 8888],
+      limiteDuracionConexion: 3600, // segundos
+      limiteConexionesIP: 100, // por IP
+      limiteAnchoBanda: 10 * 1024 * 1024, // 10 MB/s
+      detectarEscaneos: true,
+      umbralesSospechosos: {
+        conexionesRapidas: 10, // conexiones en menos de 1 segundo
+        puertosDistintos: 5, // puertos distintos desde una misma IP
+        conexionesFallidas: 5 // intentos fallidos a un mismo puerto
+      },
+      guardarTrafico: false,
+      maxTiempoGuardado: 7 * 24 * 60 * 60, // 1 semana en segundos
+      deteccionIntrusiones: true,
+      notificarAnomalias: true,
+      nivelDetalleLog: 'medio' // bajo, medio, alto
+    };
+    
+    // Estado del monitor
+    this.estadisticas = {
+      traficoEntrante: 0, // bytes
+      traficoSaliente: 0, // bytes
+      conexionesActivas: 0,
+      conexionesTotal: 0,
+      paquetesEntrantes: 0,
+      paquetesSalientes: 0,
+      conexionesAnalizadas: 0,
+      anomaliasDetectadas: 0,
+      inicioMonitoreo: null,
+      ultimoResetEstadisticas: null
+    };
+    
+    // Tracking de conexiones
+    this.conexionesActivas = new Map(); // IP -> [conexiones]
+    this.historicoConexiones = []; // últimas N conexiones
+    this.intencionesConexiones = new Map(); // IP -> intenciones sospechosas
+    
+    // Lista de IPs sospechosas
+    this.ipsSospechosas = new Set();
+    
+    // Timer para monitorización
+    this.monitorTimer = null;
+    
+    // Tiempo de la última anomalía detectada
+    this.ultimaAnomalia = null;
+    
+    // Lista de anomalías detectadas
+    this.anomaliasDetectadas = [];
+  }
+  
+  async inicializar() {
+    try {
+      // Crear directorios necesarios
+      this.crearDirectoriosNecesarios();
+      
+      // Iniciar monitoreo si está configurado
+      if (this.configuracion.monitoreoActivo) {
+        this.iniciarMonitoreo();
+      }
+      
+      // Establecer estado activo
+      this.activo = true;
+      
+      // Registrar estadísticas iniciales
+      this.estadisticas.inicioMonitoreo = new Date().toISOString();
+      this.estadisticas.ultimoResetEstadisticas = new Date().toISOString();
+      
+      logger.info(`${this.nombre} inicializado correctamente`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}:`, error);
+      return false;
+    }
+  }
+  
+  crearDirectoriosNecesarios() {
+    if (this.configuracion.guardadoEstadisticas) {
+      if (!fs.existsSync(this.configuracion.directorioEstadisticas)) {
+        fs.mkdirSync(this.configuracion.directorioEstadisticas, { recursive: true });
+        logger.info(`Directorio creado: ${this.configuracion.directorioEstadisticas}`);
+      }
+    }
+  }
+  
+  iniciarMonitoreo() {
+    if (this.monitorTimer) {
+      clearInterval(this.monitorTimer);
+    }
+    
+    logger.info('Iniciando monitoreo de red...');
+    
+    // Iniciar monitoreo
+    this.monitorTimer = setInterval(() => {
+      this.monitorizarRed();
+    }, this.configuracion.intervaloPaquetes);
+    
+    // Programar guardado periódico de estadísticas
+    if (this.configuracion.guardadoEstadisticas) {
+      setInterval(() => {
+        this.guardarEstadisticas();
+      }, 60 * 60 * 1000); // Cada hora
+    }
+    
+    // Programar limpieza periódica de datos antiguos
+    setInterval(() => {
+      this.limpiarDatosAntiguos();
+    }, 24 * 60 * 60 * 1000); // Cada día
+  }
+  
+  async monitorizarRed() {
+    if (!this.activo) return;
+    
+    try {
+      // En una implementación real, aquí capturaríamos paquetes de red
+      // usando libpcap u otra librería de captura de paquetes
+      
+      // Para esta simulación, generamos datos aleatorios
+      this.simularTraficoRed();
+      
+      // Analizar conexiones en busca de patrones sospechosos
+      if (this.configuracion.deteccionIntrusiones) {
+        this.analizarPatronesConexiones();
+      }
+    } catch (error) {
+      logger.error('Error durante monitorización de red:', error);
+    }
+  }
+  
+  simularTraficoRed() {
+    // Simular paquetes entrantes y salientes
+    const paquetesEntrantes = Math.floor(Math.random() * 50) + 10; // 10-60 paquetes
+    const paquetesSalientes = Math.floor(Math.random() * 40) + 5; // 5-45 paquetes
+    
+    // Simular tamaño de los paquetes (en bytes)
+    const tamanoPromedioPaquete = Math.floor(Math.random() * 1000) + 500; // 500-1500 bytes
+    
+    // Actualizar estadísticas
+    this.estadisticas.paquetesEntrantes += paquetesEntrantes;
+    this.estadisticas.paquetesSalientes += paquetesSalientes;
+    this.estadisticas.traficoEntrante += paquetesEntrantes * tamanoPromedioPaquete;
+    this.estadisticas.traficoSaliente += paquetesSalientes * tamanoPromedioPaquete;
+    
+    // Simular conexiones
+    this.simularConexiones();
+  }
+  
+  simularConexiones() {
+    // Probabilidad de nuevas conexiones
+    if (Math.random() < 0.3) { // 30% de probabilidad
+      // Cantidad de conexiones nuevas
+      const nuevasConexiones = Math.floor(Math.random() * 3) + 1; // 1-3 conexiones
+      
+      for (let i = 0; i < nuevasConexiones; i++) {
+        // Generar una IP aleatoria
+        const ip = this.generarIpAleatoria();
+        
+        // Generar un puerto aleatorio
+        const puertoLocal = Math.floor(Math.random() * 60000) + 1024; // Puerto local alto
+        const puertoRemoto = this.obtenerPuertoRemotoAleatorio();
+        
+        // Generar protocolo
+        const protocolo = Math.random() < 0.8 ? 'TCP' : 'UDP';
+        
+        // Crear conexión
+        const conexion = {
+          id: `conn-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+          ipRemota: ip,
+          puertoRemoto,
+          puertoLocal,
+          protocolo,
+          inicio: new Date().toISOString(),
+          bytes: 0,
+          paquetes: 0,
+          estado: 'activa',
+          esEntrante: Math.random() < 0.7 // 70% de probabilidad de ser entrante
+        };
+        
+        // Agregar a conexiones activas
+        if (!this.conexionesActivas.has(ip)) {
+          this.conexionesActivas.set(ip, []);
+        }
+        
+        this.conexionesActivas.get(ip).push(conexion);
+        
+        // Actualizar estadísticas
+        this.estadisticas.conexionesActivas++;
+        this.estadisticas.conexionesTotal++;
+        
+        // Registrar en histórico
+        this.historicoConexiones.push(conexion);
+        if (this.historicoConexiones.length > 1000) { // Mantener máximo 1000 conexiones
+          this.historicoConexiones.shift();
+        }
+        
+        // Si es un puerto vigilado, registrar con más detalle
+        if (this.configuracion.puertosVigilados.includes(puertoRemoto)) {
+          logger.info(`Nueva conexión a puerto vigilado: ${ip}:${puertoRemoto} (${protocolo})`);
+          
+          // Registrar intención
+          if (!this.intencionesConexiones.has(ip)) {
+            this.intencionesConexiones.set(ip, {
+              puertosAccedidos: new Set(),
+              ultimoAcceso: new Date().toISOString(),
+              conexionesFallidas: 0,
+              conexionesExitosas: 0
+            });
+          }
+          
+          const intencion = this.intencionesConexiones.get(ip);
+          intencion.puertosAccedidos.add(puertoRemoto);
+          intencion.ultimoAcceso = new Date().toISOString();
+          
+          // Simular éxito/fracaso
+          if (Math.random() < 0.2) { // 20% fallan
+            intencion.conexionesFallidas++;
+            conexion.estado = 'fallida';
+          } else {
+            intencion.conexionesExitosas++;
+          }
+        }
+      }
+    }
+    
+    // Simular tráfico en conexiones existentes y cerrar algunas
+    for (const [ip, conexiones] of this.conexionesActivas.entries()) {
+      for (const conexion of conexiones) {
+        if (conexion.estado === 'activa') {
+          // Agregar tráfico a la conexión
+          const nuevosPaquetes = Math.floor(Math.random() * 10) + 1;
+          const nuevosBytes = nuevosPaquetes * (Math.floor(Math.random() * 1000) + 100);
+          
+          conexion.paquetes += nuevosPaquetes;
+          conexion.bytes += nuevosBytes;
+          
+          // Probabilidad de cerrar la conexión
+          if (Math.random() < 0.1) { // 10% de probabilidad
+            conexion.estado = 'cerrada';
+            conexion.fin = new Date().toISOString();
+            this.estadisticas.conexionesActivas--;
+          }
+        }
+      }
+      
+      // Limpiar conexiones cerradas
+      const conexionesActivas = conexiones.filter(c => c.estado === 'activa');
+      if (conexionesActivas.length === 0) {
+        this.conexionesActivas.delete(ip);
+      } else {
+        this.conexionesActivas.set(ip, conexionesActivas);
+      }
+    }
+  }
+  
+  generarIpAleatoria() {
+    // Generar IP normal
+    if (Math.random() < 0.9) { // 90% de probabilidad
+      return `${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`;
+    } else {
+      // Generar una IP de la lista de sospechosas (simulando un atacante persistente)
+      if (this.ipsSospechosas.size > 0) {
+        const ips = Array.from(this.ipsSospechosas);
+        return ips[Math.floor(Math.random() * ips.length)];
+      } else {
+        // Si no hay IPs sospechosas aún, generar una nueva
+        return `${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`;
+      }
+    }
+  }
+  
+  obtenerPuertoRemotoAleatorio() {
+    // Generar puerto común (80, 443, etc.)
+    if (Math.random() < 0.8) { // 80% de probabilidad
+      const puertosComunes = [80, 443, 22, 25, 53, 110, 143, 3306, 8080, 21];
+      return puertosComunes[Math.floor(Math.random() * puertosComunes.length)];
+    } else {
+      // Generar puerto aleatorio alto
+      return Math.floor(Math.random() * 60000) + 1024;
+    }
+  }
+  
+  analizarPatronesConexiones() {
+    // Incrementar contador de análisis
+    this.estadisticas.conexionesAnalizadas++;
+    
+    // En un sistema real, analizaríamos los patrones de tráfico en profundidad
+    // Para esta simulación, analizamos patrones básicos
+    
+    // 1. Detección de escaneo de puertos
+    if (this.configuracion.detectarEscaneos) {
+      this.detectarEscaneoPuertos();
+    }
+    
+    // 2. Detección de conexiones sospechosas
+    this.detectarConexionesSospechosas();
+    
+    // 3. Simulación aleatoria de anomalías
+    if (Math.random() < 0.05) { // 5% de probabilidad
+      this.simularAnomaliaRed();
+    }
+  }
+  
+  detectarEscaneoPuertos() {
+    // Para cada IP, verificar si está accediendo a múltiples puertos en un corto tiempo
+    for (const [ip, intencion] of this.intencionesConexiones.entries()) {
+      // Verificar número de puertos accedidos
+      if (intencion.puertosAccedidos.size >= this.configuracion.umbralesSospechosos.puertosDistintos) {
+        // Detectado posible escaneo de puertos
+        logger.warn(`Posible escaneo de puertos detectado desde la IP ${ip} - ${intencion.puertosAccedidos.size} puertos`);
+        
+        // Registrar anomalía
+        this.registrarAnomalia({
+          tipo: 'escaneo_puertos',
+          ip,
+          detalles: {
+            puertosAccedidos: Array.from(intencion.puertosAccedidos),
+            timestamp: new Date().toISOString()
+          },
+          nivelRiesgo: 'alto'
+        });
+        
+        // Agregar a IPs sospechosas
+        this.ipsSospechosas.add(ip);
+      }
+      
+      // Verificar intentos fallidos consecutivos
+      if (intencion.conexionesFallidas >= this.configuracion.umbralesSospechosos.conexionesFallidas) {
+        // Detectado posibles intentos de fuerza bruta
+        logger.warn(`Posibles intentos de fuerza bruta detectados desde la IP ${ip} - ${intencion.conexionesFallidas} intentos fallidos`);
+        
+        // Registrar anomalía
+        this.registrarAnomalia({
+          tipo: 'fuerza_bruta',
+          ip,
+          detalles: {
+            intentosFallidos: intencion.conexionesFallidas,
+            timestamp: new Date().toISOString()
+          },
+          nivelRiesgo: 'alto'
+        });
+        
+        // Agregar a IPs sospechosas
+        this.ipsSospechosas.add(ip);
+        
+        // Sugerir bloqueo
+        this.sugerirBloqueoIP(ip, 'Múltiples intentos de conexión fallidos');
+      }
+    }
+  }
+  
+  detectarConexionesSospechosas() {
+    // Verificar conexiones con patrones anómalos:
+    
+    // 1. Conexiones de larga duración
+    for (const [ip, conexiones] of this.conexionesActivas.entries()) {
+      for (const conexion of conexiones) {
+        const duracionMs = new Date() - new Date(conexion.inicio);
+        const duracionSeg = duracionMs / 1000;
+        
+        // Verificar duración excesiva
+
+        if (duracionSeg > this.configuracion.limiteDuracionConexion) {
+          logger.warn(`Conexión de larga duración detectada desde IP ${ip}: ${duracionSeg} segundos`);
+          
+          // Registrar anomalía
+          this.registrarAnomalia({
+            tipo: 'conexion_larga_duracion',
+            ip,
+            detalles: {
+              id: conexion.id,
+              puerto: conexion.puertoRemoto,
+              duracion: duracionSeg,
+              bytes: conexion.bytes,
+              timestamp: new Date().toISOString()
+            },
+            nivelRiesgo: 'medio'
+          });
+        }
+        
+        // 2. Conexiones con alto volumen de datos
+        if (conexion.bytes > this.configuracion.limiteAnchoBanda) {
+          logger.warn(`Tráfico excesivo detectado desde IP ${ip}: ${conexion.bytes} bytes`);
+          
+          // Registrar anomalía
+          this.registrarAnomalia({
+            tipo: 'trafico_excesivo',
+            ip,
+            detalles: {
+              id: conexion.id,
+              puerto: conexion.puertoRemoto,
+              bytes: conexion.bytes,
+              timestamp: new Date().toISOString()
+            },
+            nivelRiesgo: 'medio'
+          });
+        }
+      }
+    }
+    
+    // 3. Conexiones desde IPs con muchas conexiones simultáneas
+    for (const [ip, conexiones] of this.conexionesActivas.entries()) {
+      if (conexiones.length > this.configuracion.limiteConexionesIP) {
+        logger.warn(`Número excesivo de conexiones desde IP ${ip}: ${conexiones.length} conexiones`);
+        
+        // Registrar anomalía
+        this.registrarAnomalia({
+          tipo: 'conexiones_excesivas',
+          ip,
+          detalles: {
+            cantidad: conexiones.length,
+            puertos: conexiones.map(c => c.puertoRemoto),
+            timestamp: new Date().toISOString()
+          },
+          nivelRiesgo: 'medio'
+        });
+      }
+    }
+  }
+  
+  simularAnomaliaRed() {
+    // Tipos de anomalías simuladas
+    const tiposAnomalias = [
+      'trafico_inusual',
+      'patron_comunicacion_extrano',
+      'conexion_direccion_sospechosa',
+      'fragmentacion_paquetes',
+      'cambio_comportamiento_host'
+    ];
+    
+    const tipo = tiposAnomalias[Math.floor(Math.random() * tiposAnomalias.length)];
+    const ip = this.generarIpAleatoria();
+    
+    // Simular anomalía
+    logger.warn(`Anomalía de red detectada: ${tipo} desde IP ${ip}`);
+    
+    // Registrar
+    this.registrarAnomalia({
+      tipo,
+      ip,
+      detalles: {
+        timestamp: new Date().toISOString(),
+        descripcion: `Anomalía simulada de tipo ${tipo}`
+      },
+      nivelRiesgo: Math.random() < 0.3 ? 'alto' : 'medio'
+    });
+  }
+  
+  registrarAnomalia(anomalia) {
+    // Agregar timestamp si no existe
+    if (!anomalia.timestamp) {
+      anomalia.timestamp = new Date().toISOString();
+    }
+    
+    // Agregar a la lista de anomalías
+    this.anomaliasDetectadas.push(anomalia);
+    
+    // Actualizar estadísticas
+    this.estadisticas.anomaliasDetectadas++;
+    this.ultimaAnomalia = anomalia.timestamp;
+    
+    // Limitar cantidad de anomalías almacenadas
+    if (this.anomaliasDetectadas.length > 1000) {
+      this.anomaliasDetectadas.shift();
+    }
+    
+    // Notificar si está configurado
+    if (this.configuracion.notificarAnomalias) {
+      this.notificarAnomalia(anomalia);
+    }
+  }
+  
+  notificarAnomalia(anomalia) {
+    // En un sistema real, enviaríamos notificaciones por correo, SMS, etc.
+    // O integraríamos con sistemas SIEM, etc.
+    
+    logger.info(`[NOTIFICACIÓN] Anomalía de red detectada: ${anomalia.tipo} desde IP ${anomalia.ip} (Riesgo: ${anomalia.nivelRiesgo})`);
+    
+    // Enviar al sistema principal
+    if (this.sistema && typeof this.sistema.notificarEvento === 'function') {
+      this.sistema.notificarEvento('anomalia_red', anomalia);
+    }
+  }
+  
+  sugerirBloqueoIP(ip, motivo) {
+    logger.warn(`Sugerencia de bloqueo para IP ${ip}: ${motivo}`);
+    
+    // En un sistema real, podríamos integrar con un firewall
+    // o sistema de bloqueo de IPs
+    
+    // Notificar al sistema principal
+    if (this.sistema && typeof this.sistema.sugerirBloqueoIP === 'function') {
+      this.sistema.sugerirBloqueoIP(ip, motivo, {
+        tipo: 'monitor_red',
+        timestamp: new Date().toISOString(),
+        evidencia: this.obtenerEvidenciaIP(ip)
+      });
+    }
+  }
+  
+  obtenerEvidenciaIP(ip) {
+    // Recopilar evidencia sobre actividad sospechosa de esta IP
+    const evidencia = {
+      conexionesActivas: this.conexionesActivas.has(ip) ? this.conexionesActivas.get(ip) : [],
+      intenciones: this.intencionesConexiones.has(ip) ? this.intencionesConexiones.get(ip) : null,
+      anomaliasRelacionadas: this.anomaliasDetectadas.filter(a => a.ip === ip)
+    };
+    
+    return evidencia;
+  }
+  
+  guardarEstadisticas() {
+    if (!this.configuracion.guardadoEstadisticas) return;
+    
+    try {
+      // Crear nombre de archivo con fecha
+      const fecha = new Date().toISOString().replace(/[:.]/g, '-');
+      const nombreArchivo = `${this.configuracion.directorioEstadisticas}/estadisticas-red-${fecha}.json`;
+      
+      // Preparar datos
+      const datos = {
+        timestamp: new Date().toISOString(),
+        estadisticas: this.estadisticas,
+        configuracion: this.configuracion,
+        ipsSospechosas: Array.from(this.ipsSospechosas),
+        anomalias: this.anomaliasDetectadas.slice(-100) // Últimas 100 anomalías
+      };
+      
+      // Guardar a archivo
+      fs.writeFileSync(nombreArchivo, JSON.stringify(datos, null, 2));
+      
+      logger.info(`Estadísticas de red guardadas en ${nombreArchivo}`);
+    } catch (error) {
+      logger.error('Error al guardar estadísticas de red:', error);
+    }
+  }
+  
+  limpiarDatosAntiguos() {
+    try {
+      // Limpiar histórico de conexiones
+      if (this.historicoConexiones.length > 1000) {
+        this.historicoConexiones = this.historicoConexiones.slice(-1000);
+      }
+      
+      // Limpiar anomalías antiguas
+      if (this.anomaliasDetectadas.length > 500) {
+        this.anomaliasDetectadas = this.anomaliasDetectadas.slice(-500);
+      }
+      
+      // Limpiar archivos antiguos si está configurado
+      if (this.configuracion.guardadoEstadisticas) {
+        const directorio = this.configuracion.directorioEstadisticas;
+        if (fs.existsSync(directorio)) {
+          const archivos = fs.readdirSync(directorio);
+          
+          // Obtener tiempo límite
+          const tiempoLimite = Date.now() - (this.configuracion.maxTiempoGuardado * 1000);
+          
+          for (const archivo of archivos) {
+            const rutaArchivo = path.join(directorio, archivo);
+            const stats = fs.statSync(rutaArchivo);
+            
+            // Eliminar si es más antiguo que el límite
+            if (stats.mtimeMs < tiempoLimite) {
+              fs.unlinkSync(rutaArchivo);
+              logger.info(`Archivo antiguo eliminado: ${rutaArchivo}`);
+            }
+          }
+        }
+      }
+      
+      logger.info('Limpieza de datos antiguos completada');
+    } catch (error) {
+      logger.error('Error durante limpieza de datos antiguos:', error);
+    }
+  }
+  
+  // Métodos para acceso externo
+  
+  obtenerEstadisticas() {
+    return {
+      ...this.estadisticas,
+      ipsSospechosas: Array.from(this.ipsSospechosas).length,
+      anomaliasRecientes: this.anomaliasDetectadas.slice(-10),
+      conexionesActivas: this.conexionesActivas.size
+    };
+  }
+  
+  reiniciarEstadisticas() {
+    // Guardar estadísticas actuales antes de reiniciar
+    this.guardarEstadisticas();
+    
+    // Reiniciar contadores
+    this.estadisticas.traficoEntrante = 0;
+    this.estadisticas.traficoSaliente = 0;
+    this.estadisticas.paquetesEntrantes = 0;
+    this.estadisticas.paquetesSalientes = 0;
+    this.estadisticas.conexionesAnalizadas = 0;
+    this.estadisticas.anomaliasDetectadas = 0;
+    this.estadisticas.ultimoResetEstadisticas = new Date().toISOString();
+    
+    logger.info('Estadísticas de red reiniciadas');
+    
+    return true;
+  }
+  
+  cambiarConfiguracion(nuevaConfiguracion) {
+    // Fusionar configuraciones
+    this.configuracion = { ...this.configuracion, ...nuevaConfiguracion };
+    
+    // Si cambió el intervalo de monitoreo, reiniciarlo
+    if (nuevaConfiguracion.hasOwnProperty('intervaloPaquetes') && this.monitorTimer) {
+      this.detenerMonitoreo();
+      this.iniciarMonitoreo();
+    }
+    
+    // Si se cambió la configuración de guardado, crear directorios si es necesario
+    if (nuevaConfiguracion.hasOwnProperty('guardadoEstadisticas') || 
+        nuevaConfiguracion.hasOwnProperty('directorioEstadisticas')) {
+      this.crearDirectoriosNecesarios();
+    }
+    
+    logger.info('Configuración del monitor de red actualizada');
+    return true;
+  }
+  
+  detenerMonitoreo() {
+    if (this.monitorTimer) {
+      clearInterval(this.monitorTimer);
+      this.monitorTimer = null;
+      logger.info('Monitoreo de red detenido');
+    }
+    return true;
+  }
+  
+  reanudarMonitoreo() {
+    if (!this.monitorTimer) {
+      this.iniciarMonitoreo();
+      logger.info('Monitoreo de red reanudado');
+    }
+    return true;
+  }
+  
+  async cerrar() {
+    // Detener monitoreo
+    this.detenerMonitoreo();
+    
+    // Guardar estadísticas finales
+    this.guardarEstadisticas();
+    
+    // Marcar como inactivo
+    this.activo = false;
+    
+    logger.info(`${this.nombre} cerrado correctamente`);
+    
+    return true;
+  }
+}
+
+module.exports = MonitorRed;
+
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Sistema Integrado de Contraseñas Alfanuméricas con Imágenes Encriptadas y Bóveda de Contraseñas Automáticas
+Sistema de Ciberseguridad Blofy Defender
+Autor: Ing. Santos Antonio Fraustro Solis
+
+Este programa implementa un sistema integral de ciberseguridad que combina:
+1. Autenticación con contraseñas alfanuméricas y mosaicos de imágenes encriptadas
+2. Códigos QR encriptados para autenticación multifactor
+3. Bóveda de contraseñas con generación y rotación automática
+4. Gestión centralizada de credenciales con encriptación avanzada
+5. Antivirus con IA para detección avanzada de amenazas
+6. Sistema de documentos "inhackeables" con identificadores únicos de red
+7. Autenticación biométrica (rostro, voz, huella digital)
+8. Captura automática de intrusos
+9. Control remoto desde dispositivos móviles
+10. Sistema de IA para detección de intentos sospechosos
+11. Cifrado extremo a extremo (AES-256, RSA)
+12. Gestión avanzada de archivos cifrados
+13. Modo portátil desde USB
+14. Sincronización en la nube encriptada
+15. Sistema de plugins y módulos adicionales
+16. Integración con antivirus y firewall
+
+Version 1.0 - Desarrollado para registro INDAUTOR y uso comercial
+"""
+
+import os
+import sys
+import time
+import json
+import uuid
+import random
+import string
+import datetime
+import tempfile
+import threading
+import socket
+import hashlib
+import logging
+import urllib.request
+import base64
+import ipaddress
+import re
+import math
+import shutil
+import subprocess
+import getpass
+from pathlib import Path
+from typing import Dict, List, Tuple, Set, Any, Optional, Union, Callable
+from enum import Enum, auto
+from io import BytesIO
+from collections import defaultdict, deque, Counter
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+import PIL
+from PIL import Image, ImageTk, ImageDraw, ImageFilter, ImageEnhance, ImageOps
+import cv2
+import numpy as np
+import qrcode
+from pyzbar.pyzbar import decode
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat.primitives.serialization import (
+    load_pem_private_key,
+    load_pem_public_key,
+    load_ssh_public_key,
+    load_der_private_key,
+    load_der_public_key,
+    Encoding,
+    PrivateFormat,
+    PublicFormat,
+    NoEncryption,
+    BestAvailableEncryption
+)
+from cryptography.hazmat.primitives.asymmetric import rsa, padding, utils
+from cryptography.x509.oid import NameOID
+import face_recognition
+import tensorflow as tf
+import scikit_learn as sklearn
+from sklearn.ensemble import RandomForestClassifier, IsolationForest
+from tensorflow.keras.models import Sequential, Model, load_model
+from tensorflow.keras.layers import Dense, Dropout, Conv2D, MaxPooling2D, Flatten
+from tensorflow.keras.optimizers import Adam
+from tensorflow.keras.preprocessing import image
+from tensorflow.keras.applications import ResNet50, MobileNetV2
+import joblib
+
+# Configuración del sistema de logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler("blofy_defender.log"),
+        logging.StreamHandler()
+    ]
+)
+
+logger = logging.getLogger("BloifyDefender")
+
+// Exportar la clase
+module.exports = MonitorDeRED;

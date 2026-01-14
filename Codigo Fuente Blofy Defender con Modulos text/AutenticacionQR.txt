@@ -1,0 +1,623 @@
+// ========================================================
+// MÓDULO: AUTENTICACIÓN QR
+// ========================================================
+
+class AutenticacionQR {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Sistema de Autenticación QR';
+    this.activo = false;
+    this.configuracion = {
+      tiempoExpiracion: 3600, // segundos (1 hora)
+      tamanoQR: 'mediano', // pequeño, mediano, grande
+      nivelCorreccion: 'H', // L, M, Q, H (del más bajo al más alto)
+      incluirLogo: true,
+      colorQR: '#000000',
+      colorFondo: '#FFFFFF',
+      generarAleatorio: true,
+      formatoQR: 'png',
+      incluirIdentificadoresRed: true // incluir IP, MAC, etc.
+    };
+    this.codigosGenerados = new Map();
+  }
+  
+  async inicializar() {
+    // Activar el sistema
+    this.activo = true;
+    logger.info(`${this.nombre} inicializado`);
+    
+    // Iniciar limpieza automática de códigos expirados
+    this.iniciarLimpiezaAutomatica();
+    
+    return true;
+  }
+  
+  iniciarLimpiezaAutomatica() {
+    // Limpiar códigos expirados cada hora
+    setInterval(() => {
+      this.limpiarCodigosExpirados();
+    }, 3600000); // 1 hora
+  }
+  
+  async generarCodigoQR(usuarioId, opciones = {}) {
+    if (!this.activo) {
+      throw new Error('El sistema de autenticación QR no está activo');
+    }
+    
+    try {
+      // Obtener información del usuario
+      const usuario = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM usuarios WHERE id = ?',
+          [usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Usuario no encontrado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Generar un código único
+      const codigoId = uuid.v4();
+      
+      // Configurar tiempo de expiración
+      const duracion = opciones.duracion || this.configuracion.tiempoExpiracion;
+      const fechaExpiracion = new Date(Date.now() + duracion * 1000).toISOString();
+      
+      // Recopilar información del dispositivo (en un sistema real, esto vendría del cliente)
+      const infoDispositivo = this.obtenerInformacionDispositivo();
+      
+      // Datos para encriptar en el QR
+      const datosQR = {
+        codigoId,
+        usuarioId,
+        usuario: usuario.usuario,
+        fechaCreacion: new Date().toISOString(),
+        fechaExpiracion,
+        dispositivo: infoDispositivo,
+        proposito: opciones.proposito || 'autenticacion',
+        metadata: opciones.metadata || {},
+        hash: this.generarHash(usuarioId + codigoId + fechaExpiracion)
+      };
+      
+      // Encriptar datos
+      const datosEncriptados = this.encriptarDatosQR(datosQR);
+      
+      // Generar imagen QR
+      const qrImagenBase64 = await this.generarImagenQR(datosEncriptados);
+      
+      // Guardar en la base de datos
+      const descripcion = opciones.descripcion || `Código QR para ${datosQR.proposito}`;
+      const usosRestantes = opciones.usosRestantes || -1; // -1 significa ilimitado
+      
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          `INSERT INTO codigos_qr 
+           (id, usuario_id, qr_data, descripcion, fecha_creacion, fecha_expiracion, usos_restantes)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            codigoId,
+            usuarioId,
+            Buffer.from(datosEncriptados), // Guardar datos encriptados
+            descripcion,
+            datosQR.fechaCreacion,
+            fechaExpiracion,
+            usosRestantes
+          ],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Registrar en memoria
+      this.codigosGenerados.set(codigoId, {
+        ...datosQR,
+        qrImagenBase64,
+        usosRestantes
+      });
+      
+      // Notificar generación
+      this.sistema.eventBus.publicar('qr:generado', {
+        codigoId,
+        usuario: usuario.usuario,
+        usuarioId,
+        proposito: datosQR.proposito,
+        fechaExpiracion,
+        modulo: 'autenticacion_qr'
+      });
+      
+      logger.info(`Código QR generado para usuario ${usuario.usuario} con propósito ${datosQR.proposito}`);
+      
+      // Devolver la información del código QR
+      return {
+        codigoId,
+        imagen: qrImagenBase64,
+        fechaCreacion: datosQR.fechaCreacion,
+        fechaExpiracion,
+        proposito: datosQR.proposito,
+        descripcion
+      };
+    } catch (error) {
+      logger.error(`Error al generar código QR: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  obtenerInformacionDispositivo() {
+    // En un sistema real, esta información vendría del cliente
+    // Aquí simulamos información básica del dispositivo
+    return {
+      tipo: 'servidor',
+      sistema: process.platform,
+      hostname: os.hostname(),
+      ip: this.obtenerIPLocal(),
+      mac: this.obtenerMACLocal(),
+      identificadorUnico: uuid.v4(), // En un sistema real, sería un identificador persistente
+      fechaRegistro: new Date().toISOString()
+    };
+  }
+  
+  obtenerIPLocal() {
+    const interfaces = os.networkInterfaces();
+    for (const name of Object.keys(interfaces)) {
+      for (const iface of interfaces[name]) {
+        // Omitir interfaces de loopback y no IPv4
+        if (iface.family === 'IPv4' && !iface.internal) {
+          return iface.address;
+        }
+      }
+    }
+    return '127.0.0.1';
+  }
+  
+  obtenerMACLocal() {
+    const interfaces = os.networkInterfaces();
+    for (const name of Object.keys(interfaces)) {
+      for (const iface of interfaces[name]) {
+        // Omitir interfaces de loopback
+        if (!iface.internal) {
+          return iface.mac || '00:00:00:00:00:00';
+        }
+      }
+    }
+    return '00:00:00:00:00:00';
+  }
+  
+  generarHash(datos) {
+    return crypto.createHash('sha256').update(datos).digest('hex');
+  }
+  
+  encriptarDatosQR(datos) {
+    // En un sistema real, aquí se implementaría una encriptación robusta
+    // Para simplificar, usamos una encriptación básica
+    
+    // Convertir datos a JSON
+    const datosJSON = JSON.stringify(datos);
+    
+    // Generar clave de encriptación
+    const clave = crypto.scryptSync(
+      'clave_secreta_blofy_defender', // En un sistema real, usaríamos una clave más segura
+      'salt_blofy',
+      32 // tamaño de la clave en bytes
+    );
+    
+    // Generar IV
+    const iv = crypto.randomBytes(16);
+    
+    // Crear cipher
+    const cipher = crypto.createCipheriv('aes-256-gcm', clave, iv);
+    
+    // Encriptar datos
+    let encriptado = cipher.update(datosJSON, 'utf8', 'hex');
+    encriptado += cipher.final('hex');
+    
+    // Obtener tag de autenticación
+    const authTag = cipher.getAuthTag();
+    
+    // Combinar iv, datos encriptados y tag de autenticación
+    return `${iv.toString('hex')}:${encriptado}:${authTag.toString('hex')}`;
+  }
+  
+  desencriptarDatosQR(datosEncriptados) {
+    // Descomponer datos encriptados
+    const partes = datosEncriptados.split(':');
+    if (partes.length !== 3) {
+      throw new Error('Formato de datos encriptados inválido');
+    }
+    
+    const [ivHex, textoEncriptado, authTagHex] = partes;
+    
+    // Generar clave de encriptación (debe ser la misma que se usó para encriptar)
+    const clave = crypto.scryptSync(
+      'clave_secreta_blofy_defender',
+      'salt_blofy',
+      32
+    );
+    
+    // Convertir IV y authTag a Buffer
+    const iv = Buffer.from(ivHex, 'hex');
+    const authTag = Buffer.from(authTagHex, 'hex');
+    
+    // Crear decipher
+    const decipher = crypto.createDecipheriv('aes-256-gcm', clave, iv);
+    decipher.setAuthTag(authTag);
+    
+    // Desencriptar datos
+    let desencriptado = decipher.update(textoEncriptado, 'hex', 'utf8');
+    desencriptado += decipher.final('utf8');
+    
+    // Convertir a objeto
+    return JSON.parse(desencriptado);
+  }
+  
+  async generarImagenQR(datos) {
+    // Configurar opciones del QR
+    const opciones = {
+      errorCorrectionLevel: this.configuracion.nivelCorreccion,
+      type: this.configuracion.formatoQR,
+      quality: 0.92,
+      margin: 2,
+      color: {
+        dark: this.configuracion.colorQR,
+        light: this.configuracion.colorFondo
+      }
+    };
+    
+    // En un entorno real usaríamos la librería qrcode
+    // Para simplificar, simulamos la generación devolviendo un texto
+    // que representa la imagen en base64
+    
+    // Simulación de generación de QR
+    return new Promise((resolve, reject) => {
+      try {
+        // Simulación de imagen en base64
+        const imagenBase64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+        resolve(imagenBase64);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+  
+  async verificarCodigoQR(datosQREncriptados, opcionesVerificacion = {}) {
+    if (!this.activo) {
+      throw new Error('El sistema de autenticación QR no está activo');
+    }
+    
+    try {
+      // Desencriptar datos del QR
+      const datosQR = this.desencriptarDatosQR(datosQREncriptados);
+      
+      // Verificar si el código existe en la base de datos
+      const codigoRegistrado = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM codigos_qr WHERE id = ?',
+          [datosQR.codigoId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      if (!codigoRegistrado) {
+        logger.warn(`Intento de verificación de código QR inexistente: ${datosQR.codigoId}`);
+        return {
+          exito: false,
+          mensaje: 'Código QR inválido o no registrado'
+        };
+      }
+      
+      // Verificar si ha expirado
+      if (new Date() > new Date(datosQR.fechaExpiracion)) {
+        logger.warn(`Intento de verificación de código QR expirado: ${datosQR.codigoId}`);
+        return {
+          exito: false,
+          mensaje: 'Código QR expirado'
+        };
+      }
+      
+      // Verificar usos restantes
+      if (codigoRegistrado.usos_restantes === 0) {
+        logger.warn(`Intento de verificación de código QR sin usos restantes: ${datosQR.codigoId}`);
+        return {
+          exito: false,
+          mensaje: 'Código QR ha alcanzado el límite de usos'
+        };
+      }
+      
+      // Verificar hash para asegurar integridad
+      const hashGenerado = this.generarHash(datosQR.usuarioId + datosQR.codigoId + datosQR.fechaExpiracion);
+      if (hashGenerado !== datosQR.hash) {
+        logger.warn(`Verificación de hash fallida para código QR: ${datosQR.codigoId}`);
+        return {
+          exito: false,
+          mensaje: 'Código QR alterado o inválido'
+        };
+      }
+      
+      // Verificar información del dispositivo si se requiere
+      if (opcionesVerificacion.verificarDispositivo && this.configuracion.incluirIdentificadoresRed) {
+        const dispositivoActual = this.obtenerInformacionDispositivo();
+        // En un sistema real, aquí verificaríamos más a fondo la información del dispositivo
+        
+        // Verificación básica: si las IPs coinciden
+        if (dispositivoActual.ip !== datosQR.dispositivo.ip) {
+          logger.warn(`Verificación de dispositivo fallida para código QR: ${datosQR.codigoId}`);
+          return {
+            exito: false,
+            mensaje: 'Dispositivo no autorizado para este código QR'
+          };
+        }
+      }
+      
+      // Actualizar usos restantes si no es ilimitado
+      if (codigoRegistrado.usos_restantes > 0) {
+        await new Promise((resolve, reject) => {
+          this.sistema.db.run(
+            'UPDATE codigos_qr SET usos_restantes = usos_restantes - 1 WHERE id = ?',
+            [datosQR.codigoId],
+            function(err) {
+              if (err) {
+                reject(err);
+              } else {
+                resolve();
+              }
+            }
+          );
+        });
+        
+        // Actualizar en memoria
+        if (this.codigosGenerados.has(datosQR.codigoId)) {
+          const codigo = this.codigosGenerados.get(datosQR.codigoId);
+          codigo.usosRestantes -= 1;
+        }
+      }
+      
+      // Notificar escaneo
+      this.sistema.eventBus.publicar('qr:escaneado', {
+        codigoId: datosQR.codigoId,
+        usuario: datosQR.usuario,
+        usuarioId: datosQR.usuarioId,
+        proposito: datosQR.proposito,
+        fechaEscaneo: new Date().toISOString(),
+        modulo: 'autenticacion_qr'
+      });
+      
+      logger.info(`Código QR verificado correctamente: ${datosQR.codigoId} para usuario ${datosQR.usuario}`);
+      
+      // Devolver resultado de verificación
+      return {
+        exito: true,
+        codigoId: datosQR.codigoId,
+        usuario: datosQR.usuario,
+        usuarioId: datosQR.usuarioId,
+        proposito: datosQR.proposito,
+        fechaCreacion: datosQR.fechaCreacion,
+        fechaExpiracion: datosQR.fechaExpiracion,
+        metadata: datosQR.metadata
+      };
+    } catch (error) {
+      logger.error(`Error al verificar código QR: ${error.message}`);
+      return {
+        exito: false,
+        mensaje: 'Error al verificar código QR: ' + error.message
+      };
+    }
+  }
+  
+  async obtenerCodigosQRUsuario(usuarioId) {
+    try {
+      // Consultar la base de datos para obtener los códigos QR del usuario
+      const codigosQR = await new Promise((resolve, reject) => {
+        this.sistema.db.all(
+          `SELECT id, descripcion, fecha_creacion, fecha_expiracion, usos_restantes 
+           FROM codigos_qr 
+           WHERE usuario_id = ? AND (fecha_expiracion > datetime('now') OR fecha_expiracion IS NULL)
+           ORDER BY fecha_creacion DESC`,
+          [usuarioId],
+          (err, rows) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(rows);
+            }
+          }
+        );
+      });
+      
+      return codigosQR;
+    } catch (error) {
+      logger.error(`Error al obtener códigos QR del usuario: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  limpiarCodigosExpirados() {
+    try {
+      // Eliminar códigos expirados de la base de datos
+      this.sistema.db.run(
+        `DELETE FROM codigos_qr WHERE fecha_expiracion < datetime('now')`,
+        function(err) {
+          if (err) {
+            logger.error(`Error al limpiar códigos QR expirados: ${err.message}`);
+            return;
+          }
+          
+          if (this.changes > 0) {
+            logger.info(`Se han eliminado ${this.changes} códigos QR expirados`);
+          }
+        }
+      );
+      
+      // Limpiar códigos expirados de memoria
+      const ahora = new Date();
+      let contador = 0;
+      
+      for (const [codigoId, codigo] of this.codigosGenerados.entries()) {
+        if (new Date(codigo.fechaExpiracion) < ahora) {
+          this.codigosGenerados.delete(codigoId);
+          contador++;
+        }
+      }
+      
+      if (contador > 0) {
+        logger.info(`Se han limpiado ${contador} códigos QR expirados de memoria`);
+      }
+    } catch (error) {
+      logger.error(`Error en proceso de limpieza de códigos QR: ${error.message}`);
+    }
+  }
+  
+  async revocarCodigoQR(codigoId, usuarioId) {
+    try {
+      // Verificar que el código pertenezca al usuario
+      const codigo = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM codigos_qr WHERE id = ? AND usuario_id = ?',
+          [codigoId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      if (!codigo) {
+        throw new Error('Código QR no encontrado o no pertenece al usuario');
+      }
+      
+      // Eliminar el código
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'DELETE FROM codigos_qr WHERE id = ?',
+          [codigoId],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Eliminar de memoria
+      this.codigosGenerados.delete(codigoId);
+      
+      logger.info(`Código QR ${codigoId} revocado correctamente`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al revocar código QR: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  configurar(opciones) {
+    // Actualizar configuración
+    if ('tiempoExpiracion' in opciones) {
+      if (opciones.tiempoExpiracion >= 60) { // mínimo 1 minuto
+        this.configuracion.tiempoExpiracion = opciones.tiempoExpiracion;
+      } else {
+        logger.error('El tiempo de expiración debe ser al menos 60 segundos');
+      }
+    }
+    
+    if ('tamanoQR' in opciones) {
+      const tamanosValidos = ['pequeño', 'mediano', 'grande'];
+      if (tamanosValidos.includes(opciones.tamanoQR)) {
+        this.configuracion.tamanoQR = opciones.tamanoQR;
+      } else {
+        logger.error(`Tamaño de QR no válido: ${opciones.tamanoQR}`);
+      }
+    }
+    
+    if ('nivelCorreccion' in opciones) {
+      const nivelesValidos = ['L', 'M', 'Q', 'H'];
+      if (nivelesValidos.includes(opciones.nivelCorreccion)) {
+        this.configuracion.nivelCorreccion = opciones.nivelCorreccion;
+      } else {
+        logger.error(`Nivel de corrección no válido: ${opciones.nivelCorreccion}`);
+      }
+    }
+    
+    if ('incluirLogo' in opciones) {
+      this.configuracion.incluirLogo = opciones.incluirLogo;
+    }
+    
+    if ('colorQR' in opciones) {
+      // Validar formato de color (hexadecimal)
+      if (/^#[0-9A-F]{6}$/i.test(opciones.colorQR)) {
+        this.configuracion.colorQR = opciones.colorQR;
+      } else {
+        logger.error(`Formato de color QR no válido: ${opciones.colorQR}`);
+      }
+    }
+    
+    if ('colorFondo' in opciones) {
+      // Validar formato de color (hexadecimal)
+      if (/^#[0-9A-F]{6}$/i.test(opciones.colorFondo)) {
+        this.configuracion.colorFondo = opciones.colorFondo;
+      } else {
+        logger.error(`Formato de color de fondo no válido: ${opciones.colorFondo}`);
+      }
+    }
+    
+    if ('generarAleatorio' in opciones) {
+      this.configuracion.generarAleatorio = opciones.generarAleatorio;
+    }
+    
+    if ('formatoQR' in opciones) {
+      const formatosValidos = ['png', 'svg', 'jpeg'];
+      if (formatosValidos.includes(opciones.formatoQR)) {
+        this.configuracion.formatoQR = opciones.formatoQR;
+      } else {
+        logger.error(`Formato de QR no válido: ${opciones.formatoQR}`);
+      }
+    }
+    
+    if ('incluirIdentificadoresRed' in opciones) {
+      this.configuracion.incluirIdentificadoresRed = opciones.incluirIdentificadoresRed;
+    }
+    
+    logger.info('Configuración de autenticación QR actualizada');
+    return true;
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      codigosActivos: this.codigosGenerados.size,
+      configuracion: this.configuracion
+    };
+  }
+  
+  async detener() {
+    // Cancelar limpieza automática
+    // En una implementación real, guardaríamos la referencia al intervalo
+    // y lo cancelaríamos aquí
+    
+    this.activo = false;
+    logger.info(`${this.nombre} detenido`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = AutenticacionQR;

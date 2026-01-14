@@ -1,0 +1,7 @@
+// Ejemplo para src/firewall.js
+class FirewallAvanzado {
+  // Tu código aquí
+}
+
+// Exportar la clase
+module.exports = FirewallAvanzado;

@@ -1,0 +1,1222 @@
+// ========================================================
+// SISTEMA PRINCIPAL BLOFY DEFENDER
+// ========================================================
+
+/**
+ * Clase principal del sistema Blofy Defender
+ */
+class BlofyDefender {
+  constructor() {
+    this.version = '1.0.0';
+    this.nombre = 'Blofy Defender';
+    this.desarrollador = 'Ing. Santos Antonio Fraustro Solis';
+    this.fechaCreacion = new Date().toISOString();
+    
+    // Módulos principales
+    this.modulos = {
+      firewallAvanzado: null,
+      detectorIntrusiones: null,
+      analizadorVulnerabilidades: null,
+      gestorActualizaciones: null,
+      monitorRed: null,
+      antiMalware: null,
+      encriptador: null,
+      backupManager: null,
+      autenticacion: null,
+      reportes: null,
+      
+      // Módulos especializados
+      autenticacionImagenes: null,
+      autenticacionQR: null,
+      bovedaContrasenas: null,
+      proteccionDocumentos: null,
+      reconocimientoBiometrico: null,
+      proteccionRedesSociales: null
+    };
+    
+    // Estado del sistema
+    this.estado = {
+      activo: false,
+      inicializado: false,
+      ultimoEscaneo: null,
+      amenazasDetectadas: 0,
+      amenazasBloqueadas: 0,
+      nivelSeguridad: 'alto'
+    };
+    
+    // Configuración global
+    this.configuracion = {
+      actualizacionesAutomaticas: true,
+      notificacionesEmail: true,
+      emailAdmin: 'admin@blofy.com',
+      backupAutomatico: true,
+      periodicidadBackup: 'diario', // diario, semanal, mensual
+      logDetallado: true,
+      modoSigiloso: false,
+      permitirAccesoRemoto: false,
+      escaneosProgramados: true,
+      horaEscaneo: '02:00', // 2 AM
+      apiEnabled: false,
+      apiPort: 3000,
+      webInterfacePort: 8080
+    };
+    
+    // Event Bus para comunicación entre módulos
+    this.eventBus = {
+      eventos: {},
+      
+      suscribir: (evento, callback) => {
+        if (!this.eventBus.eventos[evento]) {
+          this.eventBus.eventos[evento] = [];
+        }
+        this.eventBus.eventos[evento].push(callback);
+      },
+      
+      publicar: (evento, datos) => {
+        if (!this.eventBus.eventos[evento]) {
+          return;
+        }
+        this.eventBus.eventos[evento].forEach(callback => {
+          try {
+            callback(datos);
+          } catch (error) {
+            logger.error(`Error al ejecutar callback para evento ${evento}:`, error);
+          }
+        });
+      }
+    };
+    
+    // Base de datos del sistema
+    this.db = null;
+    
+    // Servidor API
+    this.apiServer = null;
+    
+    // Servidor Web para la interfaz
+    this.webServer = null;
+  }
+  
+  /**
+   * Inicializa el sistema Blofy Defender
+   */
+  async inicializar() {
+    logger.info(`Iniciando ${this.nombre} v${this.version}...`);
+    
+    try {
+      // Inicializar la base de datos
+      await this.inicializarBaseDatos();
+      
+      // Inicializar los módulos
+      await this.inicializarModulos();
+      
+      // Configurar el bus de eventos
+      this.configurarEventBus();
+      
+      // Registrar hooks del sistema
+      this.registrarHooks();
+      
+      // Verificar actualizaciones al inicio
+      if (this.configuracion.actualizacionesAutomaticas) {
+        this.modulos.gestorActualizaciones.verificarActualizaciones();
+      }
+      
+      // Programar tareas automáticas
+      this.programarTareas();
+      
+      // Iniciar servidores si están habilitados
+      if (this.configuracion.apiEnabled) {
+        this.iniciarAPIServer();
+      }
+      
+      // Iniciar interfaz web
+      this.iniciarWebServer();
+      
+      // Cambiar estado del sistema
+      this.estado.inicializado = true;
+      this.estado.activo = true;
+      this.estado.ultimoEscaneo = new Date().toISOString();
+      
+      logger.info(`${this.nombre} inicializado correctamente.`);
+      
+      // Realizar un escaneo inicial del sistema
+      this.escaneoCompleto();
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}:`, error);
+      return false;
+    }
+  }
+  
+  /**
+   * Inicializa la base de datos del sistema
+   */
+  async inicializarBaseDatos() {
+    return new Promise((resolve, reject) => {
+      try {
+        // Asegurarse de que exista el directorio para la base de datos
+        const dbDir = path.join(process.cwd(), 'data');
+        if (!fs.existsSync(dbDir)) {
+          fs.mkdirSync(dbDir, { recursive: true });
+        }
+        
+        const dbPath = path.join(dbDir, 'blofy_defender.db');
+        
+        this.db = new sqlite3.Database(dbPath, (err) => {
+          if (err) {
+            logger.error('Error al abrir la base de datos:', err);
+            reject(err);
+            return;
+          }
+          
+          logger.info(`Base de datos inicializada: ${dbPath}`);
+          
+          // Crear tablas necesarias
+          this.db.serialize(() => {
+            // Tabla de usuarios
+            this.db.run(`
+              CREATE TABLE IF NOT EXISTS usuarios (
+                id TEXT PRIMARY KEY,
+                usuario TEXT UNIQUE,
+                password_hash TEXT,
+                nombre TEXT,
+                email TEXT,
+                rol TEXT,
+                ultimo_login TEXT,
+                fecha_creacion TEXT,
+                estado TEXT,
+                mfa_configurado INTEGER,
+                cambio_password_requerido INTEGER,
+                ultimo_cambio_password TEXT
+              )
+            `);
+            
+            // Tabla de contraseñas
+            this.db.run(`
+              CREATE TABLE IF NOT EXISTS contrasenas (
+                id TEXT PRIMARY KEY,
+                usuario_id TEXT,
+                servicio TEXT,
+                nombre_usuario TEXT,
+                password_encriptada TEXT,
+                fecha_creacion TEXT,
+                ultima_actualizacion TEXT,
+                categoria TEXT,
+                notas TEXT,
+                FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
+              )
+            `);
+            
+            // Tabla de imágenes de autenticación
+            this.db.run(`
+              CREATE TABLE IF NOT EXISTS imagenes_autenticacion (
+                id TEXT PRIMARY KEY,
+                usuario_id TEXT,
+                imagen_data BLOB,
+                posicion INTEGER,
+                activa INTEGER,
+                fecha_creacion TEXT,
+                FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
+              )
+            `);
+            
+            // Tabla de códigos QR
+            this.db.run(`
+              CREATE TABLE IF NOT EXISTS codigos_qr (
+                id TEXT PRIMARY KEY,
+                usuario_id TEXT,
+                qr_data BLOB,
+                descripcion TEXT,
+                fecha_creacion TEXT,
+                fecha_expiracion TEXT,
+                usos_restantes INTEGER,
+                FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
+              )
+            `);
+            
+            // Tabla de documentos protegidos
+            this.db.run(`
+              CREATE TABLE IF NOT EXISTS documentos_protegidos (
+                id TEXT PRIMARY KEY,
+                usuario_id TEXT,
+                nombre_archivo TEXT,
+                ruta_encriptada TEXT,
+                hash_original TEXT,
+                fecha_proteccion TEXT,
+                dispositivos_autorizados TEXT,
+                nivel_proteccion TEXT,
+                FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
+              )
+            `);
+            
+            // Tabla de eventos de seguridad
+            this.db.run(`
+              CREATE TABLE IF NOT EXISTS eventos_seguridad (
+                id TEXT PRIMARY KEY,
+                tipo TEXT,
+                descripcion TEXT,
+                detalles TEXT,
+                fecha TEXT,
+                nivel TEXT,
+                modulo TEXT
+              )
+            `);
+            
+            // Tabla de datos biométricos
+            this.db.run(`
+              CREATE TABLE IF NOT EXISTS datos_biometricos (
+                id TEXT PRIMARY KEY,
+                usuario_id TEXT,
+                tipo TEXT,
+                datos_encriptados BLOB,
+                metadata TEXT,
+                fecha_registro TEXT,
+                FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
+              )
+            `);
+            
+            // Insertar usuario admin por defecto
+            this.db.get("SELECT COUNT(*) as count FROM usuarios WHERE usuario = 'admin'", (err, row) => {
+              if (err) {
+                logger.error('Error al verificar usuario admin:', err);
+              } else if (row.count === 0) {
+                // Hash de la contraseña admin
+                bcrypt.hash('admin123', 10, (err, hash) => {
+                  if (err) {
+                    logger.error('Error al crear hash de contraseña para admin:', err);
+                  } else {
+                    this.db.run(`
+                      INSERT INTO usuarios
+                      (id, usuario, password_hash, nombre, email, rol, fecha_creacion, estado, mfa_configurado, cambio_password_requerido)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    `, [
+                      uuid.v4(),
+                      'admin',
+                      hash,
+                      'Administrador',
+                      'admin@blofy.com',
+                      'administrador',
+                      new Date().toISOString(),
+                      'activo',
+                      0,
+                      1
+                    ], (err) => {
+                      if (err) {
+                        logger.error('Error al insertar usuario admin:', err);
+                      } else {
+                        logger.info('Usuario admin creado correctamente');
+                      }
+                    });
+                  }
+                });
+              }
+            });
+          });
+          
+          resolve();
+        });
+      } catch (error) {
+        logger.error('Error al inicializar la base de datos:', error);
+        reject(error);
+      }
+    });
+  }
+  
+  /**
+   * Inicializa todos los módulos del sistema
+   */
+  async inicializarModulos() {
+    // Inicializar módulos principales
+    this.modulos.firewallAvanzado = new FirewallAvanzado(this);
+    this.modulos.detectorIntrusiones = new DetectorIntrusiones(this);
+    this.modulos.analizadorVulnerabilidades = new AnalizadorVulnerabilidades(this);
+    this.modulos.gestorActualizaciones = new GestorActualizaciones(this);
+    this.modulos.monitorRed = new MonitorRed(this);
+    this.modulos.antiMalware = new AntiMalware(this);
+    this.modulos.encriptador = new Encriptador(this);
+    this.modulos.backupManager = new BackupManager(this);
+    this.modulos.autenticacion = new SistemaAutenticacion(this);
+    this.modulos.reportes = new GeneradorReportes(this);
+    
+    // Inicializar módulos especializados
+    this.modulos.autenticacionImagenes = new AutenticacionImagenes(this);
+    this.modulos.autenticacionQR = new AutenticacionQR(this);
+    this.modulos.bovedaContrasenas = new BovedaContrasenas(this);
+    this.modulos.proteccionDocumentos = new ProteccionDocumentos(this);
+    this.modulos.reconocimientoBiometrico = new ReconocimientoBiometrico(this);
+    this.modulos.proteccionRedesSociales = new ProteccionRedesSociales(this);
+    
+    // Inicializar cada módulo
+    for (const [nombre, modulo] of Object.entries(this.modulos)) {
+      logger.info(`Inicializando módulo: ${nombre}`);
+      await modulo.inicializar();
+    }
+    
+    logger.info('Todos los módulos inicializados correctamente');
+  }
+  
+  /**
+   * Configura el bus de eventos para comunicación entre módulos
+   */
+  configurarEventBus() {
+    // Registrar eventos principales
+    const eventos = [
+      'amenaza:detectada',
+      'amenaza:bloqueada',
+      'vulnerabilidad:encontrada',
+      'intrusion:detectada',
+      'actualizacion:disponible',
+      'backup:completado',
+      'firewall:regla:nueva',
+      'autenticacion:fallida',
+      'autenticacion:exitosa',
+      'sistema:alerta',
+      'documento:protegido',
+      'documento:acceso',
+      'documento:acceso:denegado',
+      'boveda:contrasena:creada',
+      'boveda:contrasena:actualizada',
+      'reconocimiento:facial:exitoso',
+      'reconocimiento:facial:fallido',
+      'reconocimiento:huella:exitoso',
+      'reconocimiento:huella:fallido',
+      'qr:generado',
+      'qr:escaneado'
+    ];
+    
+    eventos.forEach(evento => {
+      this.eventBus.eventos[evento] = [];
+    });
+    
+    logger.info('Bus de eventos configurado');
+  }
+  
+  /**
+   * Registra los hooks del sistema
+   */
+  registrarHooks() {
+    // Hook para amenazas detectadas
+    this.eventBus.suscribir('amenaza:detectada', (datos) => {
+      this.estado.amenazasDetectadas++;
+      logger.warn(`[ALERTA] Amenaza detectada: ${datos.tipo} - ${datos.detalles}`);
+      
+      // Notificar al administrador
+      if (this.configuracion.notificacionesEmail) {
+        this.enviarNotificacion({
+          asunto: `[${this.nombre}] Amenaza detectada`,
+          mensaje: `Se ha detectado una amenaza de tipo ${datos.tipo}.\nDetalles: ${datos.detalles}`
+        });
+      }
+      
+      // Registrar en la base de datos
+      const id = uuid.v4();
+      this.db.run(`
+        INSERT INTO eventos_seguridad
+        (id, tipo, descripcion, detalles, fecha, nivel, modulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
+        id,
+        'amenaza',
+        `Amenaza detectada: ${datos.tipo}`,
+        JSON.stringify(datos),
+        new Date().toISOString(),
+        'alto',
+        datos.modulo || 'sistema'
+      ]);
+    });
+    
+    // Hook para amenazas bloqueadas
+    this.eventBus.suscribir('amenaza:bloqueada', (datos) => {
+      this.estado.amenazasBloqueadas++;
+      logger.info(`[INFO] Amenaza bloqueada: ${datos.tipo} - ${datos.detalles}`);
+      
+      // Registrar en la base de datos
+      const id = uuid.v4();
+      this.db.run(`
+        INSERT INTO eventos_seguridad
+        (id, tipo, descripcion, detalles, fecha, nivel, modulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
+        id,
+        'amenaza:bloqueada',
+        `Amenaza bloqueada: ${datos.tipo}`,
+        JSON.stringify(datos),
+        new Date().toISOString(),
+        'medio',
+        datos.modulo || 'sistema'
+      ]);
+    });
+    
+    // Hook para vulnerabilidades
+    this.eventBus.suscribir('vulnerabilidad:encontrada', (datos) => {
+      logger.warn(`[ALERTA] Vulnerabilidad encontrada: ${datos.nivel} - ${datos.detalles}`);
+      
+      // Si es crítica, notificar de inmediato
+      if (datos.nivel === 'crítica') {
+        this.enviarNotificacion({
+          asunto: `[${this.nombre}] Vulnerabilidad crítica detectada`,
+          mensaje: `Se ha detectado una vulnerabilidad crítica.\nDetalles: ${datos.detalles}`
+        });
+      }
+      
+      // Registrar en la base de datos
+      const id = uuid.v4();
+      this.db.run(`
+        INSERT INTO eventos_seguridad
+        (id, tipo, descripcion, detalles, fecha, nivel, modulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
+        id,
+        'vulnerabilidad',
+        `Vulnerabilidad encontrada: ${datos.nombre}`,
+        JSON.stringify(datos),
+        new Date().toISOString(),
+        datos.nivel === 'crítica' ? 'crítico' : (datos.nivel === 'alto' ? 'alto' : 'medio'),
+        'analizador_vulnerabilidades'
+      ]);
+    });
+    
+    // Hook para autenticación exitosa
+    this.eventBus.suscribir('autenticacion:exitosa', (datos) => {
+      logger.info(`[INFO] Autenticación exitosa: ${datos.usuario}`);
+      
+      // Registrar en la base de datos
+      const id = uuid.v4();
+      this.db.run(`
+        INSERT INTO eventos_seguridad
+        (id, tipo, descripcion, detalles, fecha, nivel, modulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
+        id,
+        'autenticacion',
+        `Autenticación exitosa: ${datos.usuario}`,
+        JSON.stringify({
+          usuario: datos.usuario,
+          metodo: datos.metodo,
+          ip: datos.ip
+        }),
+        new Date().toISOString(),
+        'bajo',
+        'autenticacion'
+      ]);
+    });
+    
+    // Hook para autenticación fallida
+    this.eventBus.suscribir('autenticacion:fallida', (datos) => {
+      logger.warn(`[ALERTA] Intento de autenticación fallido: ${datos.usuario}`);
+      
+      // Si hay muchos intentos fallidos, notificar
+      if (datos.intentos >= 3) {
+        this.enviarNotificacion({
+          asunto: `[${this.nombre}] Intentos de autenticación fallidos`,
+          mensaje: `Se han detectado ${datos.intentos} intentos fallidos de autenticación para el usuario ${datos.usuario}.\nDetalles: IP ${datos.ip}`
+        });
+      }
+      
+      // Registrar en la base de datos
+      const id = uuid.v4();
+      this.db.run(`
+        INSERT INTO eventos_seguridad
+        (id, tipo, descripcion, detalles, fecha, nivel, modulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
+        id,
+        'autenticacion:fallida',
+        `Autenticación fallida: ${datos.usuario}`,
+        JSON.stringify({
+          usuario: datos.usuario,
+          intentos: datos.intentos,
+          ip: datos.ip
+        }),
+        new Date().toISOString(),
+        datos.intentos >= 5 ? 'alto' : (datos.intentos >= 3 ? 'medio' : 'bajo'),
+        'autenticacion'
+      ]);
+    });
+    
+    // Hook para protección de documentos
+    this.eventBus.suscribir('documento:protegido', (datos) => {
+      logger.info(`[INFO] Documento protegido: ${datos.nombreArchivo}`);
+      
+      // Registrar en la base de datos
+      const id = uuid.v4();
+      this.db.run(`
+        INSERT INTO eventos_seguridad
+        (id, tipo, descripcion, detalles, fecha, nivel, modulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
+        id,
+        'documento:protegido',
+        `Documento protegido: ${datos.nombreArchivo}`,
+        JSON.stringify({
+          nombreArchivo: datos.nombreArchivo,
+          usuario: datos.usuario,
+          nivelProteccion: datos.nivelProteccion
+        }),
+        new Date().toISOString(),
+        'bajo',
+        'proteccion_documentos'
+      ]);
+    });
+    
+    // Hook para acceso denegado a documentos
+    this.eventBus.suscribir('documento:acceso:denegado', (datos) => {
+      logger.warn(`[ALERTA] Acceso denegado a documento: ${datos.nombreArchivo} - ${datos.razon}`);
+      
+      // Notificar al administrador para accesos críticos
+      if (datos.nivelProteccion === 'alto' || datos.nivelProteccion === 'crítico') {
+        this.enviarNotificacion({
+          asunto: `[${this.nombre}] Intento de acceso no autorizado a documento protegido`,
+          mensaje: `Se ha detectado un intento de acceso no autorizado a un documento protegido.\nDocumento: ${datos.nombreArchivo}\nRazón: ${datos.razon}\nIP: ${datos.ip}`
+        });
+      }
+      
+      // Registrar en la base de datos
+      const id = uuid.v4();
+      this.db.run(`
+        INSERT INTO eventos_seguridad
+        (id, tipo, descripcion, detalles, fecha, nivel, modulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
+        id,
+        'documento:acceso:denegado',
+        `Acceso denegado a documento: ${datos.nombreArchivo}`,
+        JSON.stringify(datos),
+        new Date().toISOString(),
+        'alto',
+        'proteccion_documentos'
+      ]);
+    });
+    
+    // Hooks para reconocimiento biométrico
+    this.eventBus.suscribir('reconocimiento:facial:fallido', (datos) => {
+      logger.warn(`[ALERTA] Reconocimiento facial fallido: ${datos.usuario}`);
+      
+      // Si es para un usuario conocido, podría ser un intento de spoofing
+      if (datos.usuario) {
+        this.enviarNotificacion({
+          asunto: `[${this.nombre}] Reconocimiento facial fallido`,
+          mensaje: `Se ha detectado un intento fallido de reconocimiento facial para el usuario ${datos.usuario}.\nIP: ${datos.ip}`
+        });
+      }
+      
+      // Registrar en la base de datos
+      const id = uuid.v4();
+      this.db.run(`
+        INSERT INTO eventos_seguridad
+        (id, tipo, descripcion, detalles, fecha, nivel, modulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
+        id,
+        'reconocimiento:facial:fallido',
+        `Reconocimiento facial fallido: ${datos.usuario || 'Usuario desconocido'}`,
+        JSON.stringify(datos),
+        new Date().toISOString(),
+        'medio',
+        'reconocimiento_biometrico'
+      ]);
+    });
+  }
+  
+  /**
+   * Programa tareas automáticas
+   */
+  programarTareas() {
+    logger.info('Programando tareas automáticas...');
+    
+    // Programar escaneos regulares
+    if (this.configuracion.escaneosProgramados) {
+      logger.info(`Escaneos programados diariamente a las ${this.configuracion.horaEscaneo}`);
+      
+      setInterval(() => {
+        const ahora = new Date();
+        const [hora, minuto] = this.configuracion.horaEscaneo.split(':').map(Number);
+        
+        if (ahora.getHours() === hora && ahora.getMinutes() === minuto) {
+          logger.info('Ejecutando escaneo programado...');
+          this.escaneoCompleto();
+        }
+      }, 60000); // Comprobar cada minuto
+    }
+    
+    // Programar backups automáticos
+    if (this.configuracion.backupAutomatico) {
+      logger.info(`Backups automáticos programados (${this.configuracion.periodicidadBackup})`);
+      
+      const horaBackup = '03:00'; // 3 AM
+      
+      setInterval(() => {
+        const ahora = new Date();
+        const [hora, minuto] = horaBackup.split(':').map(Number);
+        
+        if (ahora.getHours() === hora && ahora.getMinutes() === minuto) {
+          // Verificar si toca hacer backup según la periodicidad
+          let ejecutarBackup = false;
+          
+          if (this.configuracion.periodicidadBackup === 'diario') {
+            ejecutarBackup = true;
+          } else if (this.configuracion.periodicidadBackup === 'semanal' && ahora.getDay() === 0) {
+            // Domingo
+            ejecutarBackup = true;
+          } else if (this.configuracion.periodicidadBackup === 'mensual' && ahora.getDate() === 1) {
+            // Primer día del mes
+            ejecutarBackup = true;
+          }
+          
+          if (ejecutarBackup) {
+            logger.info('Ejecutando backup programado...');
+            this.modulos.backupManager.crearBackup('programado');
+          }
+        }
+      }, 60000); // Comprobar cada minuto
+    }
+    
+    // Programar actualización de contraseñas
+    setInterval(() => {
+      if (this.estado.activo) {
+        this.modulos.bovedaContrasenas.actualizarContrasenasAutomaticas();
+      }
+    }, 86400000); // Una vez al día
+    
+    // Programar limpieza de logs antiguos
+    setInterval(() => {
+      if (this.estado.activo) {
+        this.limpiarLogsAntiguos();
+      }
+    }, 604800000); // Una vez a la semana
+  }
+  
+  /**
+   * Iniciar servidor API REST
+   */
+  iniciarAPIServer() {
+    if (!this.configuracion.apiEnabled) {
+      logger.info('API server deshabilitado.');
+      return;
+    }
+    
+    try {
+      const app = express();
+      
+      // Middleware
+      app.use(express.json());
+      app.use(express.urlencoded({ extended: true }));
+      
+      // Middleware de autenticación
+      const autenticarAPI = (req, res, next) => {
+        const token = req.headers.authorization?.split(' ')[1];
+        
+        if (!token) {
+          return res.status(401).json({ error: 'Token no proporcionado' });
+        }
+        
+        try {
+          const decoded = jwt.verify(token, process.env.JWT_SECRET || 'blofy_defender_secret');
+          req.usuario = decoded;
+          next();
+        } catch (error) {
+          return res.status(401).json({ error: 'Token inválido o expirado' });
+        }
+      };
+      
+      // Ruta de login
+      app.post('/api/login', async (req, res) => {
+        try {
+          const { usuario, password } = req.body;
+          
+          if (!usuario || !password) {
+            return res.status(400).json({ error: 'Usuario y contraseña son requeridos' });
+          }
+          
+          // Autenticar usuario
+          const resultado = await this.modulos.autenticacion.autenticar({
+            usuario,
+            password,
+            ip: req.ip
+          });
+          
+          if (resultado.exito) {
+            // Generar token JWT
+            const token = jwt.sign(
+              { id: resultado.usuario.id, usuario: resultado.usuario.usuario, rol: resultado.usuario.rol },
+              process.env.JWT_SECRET || 'blofy_defender_secret',
+              { expiresIn: '1h' }
+            );
+            
+            return res.json({
+              token,
+              usuario: {
+                id: resultado.usuario.id,
+                usuario: resultado.usuario.usuario,
+                nombre: resultado.usuario.nombre,
+                rol: resultado.usuario.rol
+              }
+            });
+          } else {
+            return res.status(401).json({ error: 'Credenciales inválidas' });
+          }
+        } catch (error) {
+          logger.error('Error en API login:', error);
+          return res.status(500).json({ error: 'Error interno del servidor' });
+        }
+      });
+      
+      // Rutas protegidas
+      // Estado del sistema
+      app.get('/api/estado', autenticarAPI, (req, res) => {
+        res.json({
+          version: this.version,
+          estado: this.estado,
+          modulos: Object.fromEntries(
+            Object.entries(this.modulos).map(([nombre, modulo]) => [
+              nombre,
+              { activo: modulo.activo }
+            ])
+          )
+        });
+      });
+      
+      // Estadísticas
+      app.get('/api/estadisticas', autenticarAPI, (req, res) => {
+        const estadisticas = {
+          sistema: {
+            amenazasDetectadas: this.estado.amenazasDetectadas,
+            amenazasBloqueadas: this.estado.amenazasBloqueadas,
+            ultimoEscaneo: this.estado.ultimoEscaneo,
+            nivelSeguridad: this.estado.nivelSeguridad
+          }
+        };
+        
+        // Agregar estadísticas de cada módulo
+        for (const [nombre, modulo] of Object.entries(this.modulos)) {
+          if (typeof modulo.obtenerEstadisticas === 'function') {
+            estadisticas[nombre] = modulo.obtenerEstadisticas();
+          }
+        }
+        
+        res.json(estadisticas);
+      });
+      
+      // Iniciar escaneo
+      app.post('/api/escaneo', autenticarAPI, (req, res) => {
+        // Solo administradores pueden iniciar escaneos
+        if (req.usuario.rol !== 'administrador') {
+          return res.status(403).json({ error: 'Acceso denegado' });
+        }
+        
+        // Iniciar escaneo de forma asíncrona
+        this.escaneoCompleto()
+          .then(resultado => {
+            res.json({ mensaje: 'Escaneo iniciado correctamente', resultado });
+          })
+          .catch(error => {
+            logger.error('Error al iniciar escaneo:', error);
+            res.status(500).json({ error: 'Error al iniciar escaneo' });
+          });
+      });
+      
+      // Rutas específicas para cada módulo
+      this.configurarRutasAPI(app, autenticarAPI);
+      
+      // Iniciar servidor
+      this.apiServer = app.listen(this.configuracion.apiPort, () => {
+        logger.info(`API server escuchando en el puerto ${this.configuracion.apiPort}`);
+      });
+    } catch (error) {
+      logger.error('Error al iniciar API server:', error);
+    }
+  }
+  
+  /**
+   * Configura rutas específicas para cada módulo en la API
+   * @param {express.Application} app - La aplicación Express
+   * @param {Function} autenticarAPI - Middleware de autenticación
+   */
+  configurarRutasAPI(app, autenticarAPI) {
+    // Firewall
+    app.get('/api/firewall/reglas', autenticarAPI, (req, res) => {
+      res.json(this.modulos.firewallAvanzado.reglas);
+    });
+    
+    app.post('/api/firewall/reglas', autenticarAPI, (req, res) => {
+      // Solo administradores pueden modificar reglas
+      if (req.usuario.rol !== 'administrador') {
+        return res.status(403).json({ error: 'Acceso denegado' });
+      }
+      
+      const resultado = this.modulos.firewallAvanzado.agregarRegla(req.body);
+      if (resultado) {
+        res.json({ mensaje: 'Regla agregada correctamente' });
+      } else {
+        res.status(400).json({ error: 'Error al agregar regla' });
+      }
+    });
+    
+    // Contraseñas
+    app.get('/api/contrasenas', autenticarAPI, async (req, res) => {
+      try {
+        const contrasenas = await this.modulos.bovedaContrasenas.obtenerContrasenas(req.usuario.id);
+        res.json(contrasenas);
+      } catch (error) {
+        logger.error('Error al obtener contraseñas:', error);
+        res.status(500).json({ error: 'Error al obtener contraseñas' });
+      }
+    });
+    
+    app.post('/api/contrasenas', autenticarAPI, async (req, res) => {
+      try {
+        const resultado = await this.modulos.bovedaContrasenas.agregarContrasena(
+          req.usuario.id,
+          req.body
+        );
+        
+        if (resultado) {
+          res.json({ mensaje: 'Contraseña agregada correctamente', id: resultado });
+        } else {
+          res.status(400).json({ error: 'Error al agregar contraseña' });
+        }
+      } catch (error) {
+        logger.error('Error al agregar contraseña:', error);
+        res.status(500).json({ error: 'Error al agregar contraseña' });
+      }
+    });
+    
+    // Documentos protegidos
+    app.get('/api/documentos', autenticarAPI, async (req, res) => {
+      try {
+        const documentos = await this.modulos.proteccionDocumentos.obtenerDocumentosProtegidos(req.usuario.id);
+        res.json(documentos);
+      } catch (error) {
+        logger.error('Error al obtener documentos protegidos:', error);
+        res.status(500).json({ error: 'Error al obtener documentos protegidos' });
+      }
+    });
+    
+    // Eventos de seguridad
+    app.get('/api/eventos', autenticarAPI, (req, res) => {
+      // Solo administradores pueden ver todos los eventos
+      if (req.usuario.rol !== 'administrador') {
+        return res.status(403).json({ error: 'Acceso denegado' });
+      }
+      
+      // Parámetros de paginación y filtros
+      const limite = parseInt(req.query.limite) || 100;
+      const pagina = parseInt(req.query.pagina) || 1;
+      const tipo = req.query.tipo;
+      const nivel = req.query.nivel;
+      
+      // Construir consulta
+      let query = `SELECT * FROM eventos_seguridad WHERE 1=1`;
+      const params = [];
+      
+      if (tipo) {
+        query += ` AND tipo = ?`;
+        params.push(tipo);
+      }
+      
+      if (nivel) {
+        query += ` AND nivel = ?`;
+        params.push(nivel);
+      }
+      
+      query += ` ORDER BY fecha DESC LIMIT ? OFFSET ?`;
+      params.push(limite, (pagina - 1) * limite);
+      
+      this.db.all(query, params, (err, rows) => {
+        if (err) {
+          logger.error('Error al consultar eventos de seguridad:', err);
+          return res.status(500).json({ error: 'Error al consultar eventos de seguridad' });
+        }
+        
+        // Contar total de eventos para paginación
+        let countQuery = `SELECT COUNT(*) as total FROM eventos_seguridad WHERE 1=1`;
+        const countParams = [];
+        
+        if (tipo) {
+          countQuery += ` AND tipo = ?`;
+          countParams.push(tipo);
+        }
+        
+        if (nivel) {
+          countQuery += ` AND nivel = ?`;
+          countParams.push(nivel);
+        }
+        
+        this.db.get(countQuery, countParams, (err, countRow) => {
+          if (err) {
+            logger.error('Error al contar eventos de seguridad:', err);
+            return res.status(500).json({ error: 'Error al contar eventos de seguridad' });
+          }
+          
+          res.json({
+            eventos: rows,
+            paginacion: {
+              total: countRow.total,
+              pagina,
+              limite,
+              paginas: Math.ceil(countRow.total / limite)
+            }
+          });
+        });
+      });
+    });
+  }
+  
+  /**
+   * Inicia el servidor web para la interfaz de usuario
+   */
+  iniciarWebServer() {
+    try {
+      const app = express();
+      
+      // Servir archivos estáticos
+      app.use(express.static(path.join(__dirname, 'public')));
+      
+      // Endpoint para health check
+      app.get('/health', (req, res) => {
+        res.json({ status: 'ok', version: this.version });
+      });
+      
+      // Ruta principal redirige al dashboard
+      app.get('/', (req, res) => {
+        res.redirect('/dashboard.html');
+      });
+      
+      // Iniciar servidor
+      this.webServer = app.listen(this.configuracion.webInterfacePort, () => {
+        logger.info(`Interfaz web disponible en http://localhost:${this.configuracion.webInterfacePort}`);
+      });
+    } catch (error) {
+      logger.error('Error al iniciar servidor web:', error);
+    }
+  }
+  
+  /**
+   * Realiza un escaneo completo del sistema
+   */
+  async escaneoCompleto() {
+    logger.info('Iniciando escaneo completo del sistema...');
+    
+    try {
+      // Escaneo de malware
+      const resultadoMalware = await this.modulos.antiMalware.escanearSistema();
+      logger.info(`Escaneo de malware completado: ${JSON.stringify(resultadoMalware)}`);
+      
+      // Escaneo de vulnerabilidades
+      const resultadoVulnerabilidades = await this.modulos.analizadorVulnerabilidades.escanearSistema();
+      logger.info(`Escaneo de vulnerabilidades completado: ${JSON.stringify(resultadoVulnerabilidades)}`);
+      
+      // Análisis de red
+      const resultadoRed = await this.modulos.monitorRed.analizarTrafico();
+      logger.info(`Análisis de red completado: ${JSON.stringify(resultadoRed)}`);
+      
+      // Actualizar último escaneo
+      this.estado.ultimoEscaneo = new Date().toISOString();
+      
+      // Generar reporte
+      this.modulos.reportes.generarReporteEscaneo({
+        fecha: this.estado.ultimoEscaneo,
+        amenazasDetectadas: this.estado.amenazasDetectadas,
+        amenazasBloqueadas: this.estado.amenazasBloqueadas,
+        resultadoMalware,
+        resultadoVulnerabilidades,
+        resultadoRed
+      });
+      
+      logger.info('Escaneo completo finalizado');
+      
+      return {
+        fecha: this.estado.ultimoEscaneo,
+        amenazasDetectadas: resultadoMalware.amenazas || 0,
+        vulnerabilidadesEncontradas: resultadoVulnerabilidades.vulnerabilidades || 0,
+        anomaliasRed: resultadoRed.anomalias?.length || 0
+      };
+    } catch (error) {
+      logger.error('Error durante el escaneo:', error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Envía una notificación al administrador
+   * @param {Object} datos - Datos de la notificación
+   */
+  enviarNotificacion(datos) {
+    if (!this.configuracion.notificacionesEmail) return;
+    
+    logger.info(`Enviando notificación a ${this.configuracion.emailAdmin}`);
+    logger.info(`Asunto: ${datos.asunto}`);
+    logger.info(`Mensaje: ${datos.mensaje}`);
+    
+    // Aquí iría la implementación real del envío de email
+    // Por ejemplo, usando nodemailer
+    try {
+      // TODO: Implementar envío real de emails
+      /*
+      const transporter = nodemailer.createTransport({
+        host: "smtp.example.com",
+        port: 587,
+        secure: false,
+        auth: {
+          user: "user@example.com",
+          pass: "password"
+        }
+      });
+      
+      transporter.sendMail({
+        from: '"Blofy Defender" <notificaciones@blofy.com>',
+        to: this.configuracion.emailAdmin,
+        subject: datos.asunto,
+        text: datos.mensaje
+      });
+      */
+    } catch (error) {
+      logger.error('Error al enviar notificación por email:', error);
+    }
+  }
+  
+  /**
+   * Limpia logs antiguos
+   */
+  limpiarLogsAntiguos() {
+    const diasRetencion = 90; // Mantener logs por 90 días
+    const fechaLimite = new Date();
+    fechaLimite.setDate(fechaLimite.getDate() - diasRetencion);
+    
+    this.db.run(
+      'DELETE FROM eventos_seguridad WHERE fecha < ?',
+      [fechaLimite.toISOString()],
+      function(err) {
+        if (err) {
+          logger.error('Error al limpiar logs antiguos:', err);
+        } else {
+          logger.info(`Logs antiguos limpiados. Registros eliminados: ${this.changes}`);
+        }
+      }
+    );
+  }
+  
+  /**
+   * Actualiza la configuración del sistema
+   * @param {Object} nuevaConfiguracion - Nueva configuración
+   * @returns {Object} Configuración actualizada
+   */
+  actualizarConfiguracion(nuevaConfiguracion) {
+    // Fusionar la configuración nueva con la existente
+    this.configuracion = { ...this.configuracion, ...nuevaConfiguracion };
+    logger.info('Configuración actualizada');
+    
+    // Aplicar cambios en los módulos afectados
+    if ('actualizacionesAutomaticas' in nuevaConfiguracion) {
+      this.modulos.gestorActualizaciones.configurar({
+        automatico: nuevaConfiguracion.actualizacionesAutomaticas
+      });
+    }
+    
+    if ('backupAutomatico' in nuevaConfiguracion || 'periodicidadBackup' in nuevaConfiguracion) {
+      this.modulos.backupManager.configurar({
+        automatico: this.configuracion.backupAutomatico,
+        periodicidad: this.configuracion.periodicidadBackup
+      });
+    }
+    
+    // Si cambió la configuración de API, reiniciar el servidor
+    if ('apiEnabled' in nuevaConfiguracion || 'apiPort' in nuevaConfiguracion) {
+      if (this.apiServer) {
+        this.apiServer.close(() => {
+          logger.info('API server detenido');
+          if (this.configuracion.apiEnabled) {
+            this.iniciarAPIServer();
+          }
+        });
+      } else if (this.configuracion.apiEnabled) {
+        this.iniciarAPIServer();
+      }
+    }
+    
+    // Si cambió el puerto de la interfaz web, reiniciar el servidor
+    if ('webInterfacePort' in nuevaConfiguracion) {
+      if (this.webServer) {
+        this.webServer.close(() => {
+          logger.info('Web server detenido');
+          this.iniciarWebServer();
+        });
+      }
+    }
+    
+    return this.configuracion;
+  }
+  
+  /**
+   * Detiene el sistema
+   * @returns {Boolean} True si se detuvo correctamente
+   */
+  async detener() {
+    if (!this.estado.activo) {
+      logger.info('El sistema ya está detenido');
+      return false;
+    }
+    
+    logger.info('Deteniendo todos los módulos...');
+    
+    // Detener servidores
+    if (this.apiServer) {
+      await new Promise(resolve => {
+        this.apiServer.close(() => {
+          logger.info('API server detenido');
+          resolve();
+        });
+      });
+    }
+    
+    if (this.webServer) {
+      await new Promise(resolve => {
+        this.webServer.close(() => {
+          logger.info('Web server detenido');
+          resolve();
+        });
+      });
+    }
+    
+    // Detener cada módulo
+    for (const [nombre, modulo] of Object.entries(this.modulos)) {
+      logger.info(`Deteniendo módulo: ${nombre}`);
+      await modulo.detener();
+    }
+    
+    // Cerrar la base de datos
+    await new Promise(resolve => {
+      this.db.close(err => {
+        if (err) {
+          logger.error('Error al cerrar la base de datos:', err);
+        } else {
+          logger.info('Base de datos cerrada correctamente');
+        }
+        resolve();
+      });
+    });
+    
+    this.estado.activo = false;
+    logger.info(`${this.nombre} detenido correctamente.`);
+    return true;
+  }
+  
+  /**
+   * Reinicia el sistema
+   * @returns {Boolean} True si se reinició correctamente
+   */
+  async reiniciar() {
+    logger.info('Reiniciando el sistema...');
+    
+    await this.detener();
+    
+    // Simular un pequeño retraso
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    
+    return this.inicializar();
+  }
+}
+
+// Exportar la clase
+module.exports = SistemaPrincipalBlofyDefender;
+

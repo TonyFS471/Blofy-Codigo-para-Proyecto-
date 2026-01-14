@@ -1,0 +1,643 @@
+// ========================================================
+// MÓDULO: GESTIÓN PRINCIPAL DE BLOFY DEFENDER
+// ========================================================
+
+class BlofyDefender {
+  constructor(configuracion) {
+    this.version = "1.0.0";
+    this.nombre = "Blofy Defender";
+    this.autor = "Ing. Santos Antonio Fraustro Solis";
+    this.fechaCreacion = "Mayo 2024";
+    
+    // Cargar configuración
+    this.configuracion = configuracion || this.generarConfiguracionPredeterminada();
+    
+    // Estado del sistema
+    this.estado = {
+      activo: false,
+      modulosActivos: {},
+      inicioSesion: null,
+      usuarioActual: null,
+      nivelSeguridad: "normal", // normal, alto, extremo
+      modoPortatil: false,
+      ultimaActualizacion: null,
+      intentosFallidos: 0,
+      bloqueado: false,
+      motivoBloqueo: null
+    };
+    
+    // Módulos del sistema
+    this.modulos = {};
+    
+    // Timer para monitorización de inactividad
+    this.monitorInactividad = null;
+    this.ultimaActividad = Date.now();
+    this.detenerMonitor = false;
+    
+    logger.info(`Inicializando ${this.nombre} v${this.version}`);
+  }
+  
+  async inicializar() {
+    try {
+      // Crear directorios necesarios
+      this.crearDirectoriosNecesarios();
+      
+      // Inicializar módulos
+      await this.inicializarModulos();
+      
+      logger.info(`${this.nombre} inicializado correctamente`);
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}:`, error);
+      return false;
+    }
+  }
+  
+  crearDirectoriosNecesarios() {
+    const directorios = [
+      this.configuracion.general.directorioDatos,
+      `${this.configuracion.general.directorioDatos}/autenticacion`,
+      `${this.configuracion.general.directorioDatos}/imagenes`,
+      `${this.configuracion.general.directorioDatos}/boveda`,
+      `${this.configuracion.general.directorioDatos}/documentos`,
+      `${this.configuracion.general.directorioDatos}/antivirus`,
+      `${this.configuracion.general.directorioDatos}/capturas`,
+      `${this.configuracion.general.directorioDatos}/logs`,
+      `${this.configuracion.general.directorioDatos}/claves`,
+      `${this.configuracion.general.directorioDatos}/temp`,
+      `${this.configuracion.general.directorioDatos}/biometria`,
+      `${this.configuracion.general.directorioDatos}/respaldos`,
+      `${this.configuracion.general.directorioDatos}/plugins`,
+      `${this.configuracion.general.directorioDatos}/monitor_red`,
+      `${this.configuracion.general.directorioDatos}/estadisticas_red`
+    ];
+    
+    for (const directorio of directorios) {
+      if (!fs.existsSync(directorio)) {
+        fs.mkdirSync(directorio, { recursive: true });
+        logger.debug(`Directorio creado: ${directorio}`);
+      }
+    }
+  }
+  
+  async inicializarModulos() {
+    try {
+      // Inicializar módulos principales
+      this.modulos.autenticacion = new ModuloAutenticacion(this);
+      this.modulos.boveda = new BovedaContrasenas(this);
+      this.modulos.documentoSeguro = new DocumentoSeguro(this);
+      this.modulos.antivirus = new AntivirusIA(this);
+      this.modulos.monitorRed = new MonitorRed(this);
+      this.modulos.biometria = new ModuloBiometria(this);
+      this.modulos.capturaIntrusos = new CapturaIntrusos(this);
+      
+      // Inicializar módulos opcionales según configuración
+      if (this.configuracion.modoPortatil.habilitado) {
+        this.modulos.modoPortatil = new ModoPortatil(this);
+      }
+      
+      if (this.configuracion.sincronizacionNube.habilitado) {
+        this.modulos.sincronizacion = new SincronizacionNube(this);
+      }
+      
+      if (this.configuracion.controlRemoto.habilitado) {
+        this.modulos.controlRemoto = new ControlRemoto(this);
+      }
+      
+      if (this.configuracion.plugins.habilitado) {
+        this.modulos.plugins = new GestorPlugins(this);
+      }
+      
+      // Inicializar cada módulo
+      for (const [nombre, modulo] of Object.entries(this.modulos)) {
+        this.estado.modulosActivos[nombre] = await modulo.inicializar();
+        logger.info(`Módulo ${nombre}: ${this.estado.modulosActivos[nombre] ? 'Activo' : 'Error al iniciar'}`);
+      }
+      
+      return true;
+    } catch (error) {
+      logger.error("Error al inicializar módulos:", error);
+      return false;
+    }
+  }
+  
+  async iniciarSesion(usuario, credenciales, metodo = "normal") {
+    try {
+      // Verificar credenciales con el módulo de autenticación
+      if (!await this.modulos.autenticacion.verificarCredenciales(usuario, credenciales, metodo)) {
+        this.estado.intentosFallidos++;
+        logger.warning(`Intento fallido de inicio de sesión para ${usuario}. Intentos: ${this.estado.intentosFallidos}`);
+        
+        // Verificar si se debe capturar intruso
+        const intentosMax = this.configuracion.capturaIntrusos.intentosParaCaptura;
+        if (this.estado.intentosFallidos >= intentosMax && this.configuracion.capturaIntrusos.habilitado) {
+          this.modulos.capturaIntrusos.capturarEvento("intento_fallido", {
+            usuario,
+            metodo,
+            timestamp: new Date().toISOString()
+          });
+        }
+        
+        // Verificar bloqueo temporal
+        const intentosMaximos = this.configuracion.autenticacion.intentosMaximos;
+        if (this.estado.intentosFallidos >= intentosMaximos) {
+          logger.warning(`Usuario ${usuario} bloqueado temporalmente por exceder intentos máximos`);
+          const tiempoBloqueo = this.configuracion.autenticacion.bloqueoTemporal;
+          return { exito: false, mensaje: `Usuario bloqueado temporalmente por ${tiempoBloqueo/60} minutos` };
+        }
+        
+        return { exito: false, mensaje: "Credenciales inválidas" };
+      }
+      
+      // Inicio de sesión exitoso
+      this.estado.activo = true;
+      this.estado.usuarioActual = usuario;
+      this.estado.inicioSesion = new Date().toISOString();
+      this.estado.intentosFallidos = 0;
+      
+      // Registrar inicio de sesión exitoso
+      logger.info(`Inicio de sesión exitoso para ${usuario}`);
+      
+      // Iniciar monitoreo de inactividad si está configurado
+      if (this.configuracion.autenticacion.bloquearInactividad) {
+        this.iniciarMonitorInactividad();
+      }
+      
+      // Iniciar monitoreo de red
+      if (this.estado.modulosActivos.monitorRed) {
+        this.modulos.monitorRed.iniciarMonitoreo();
+      }
+      
+      return { exito: true, mensaje: "Inicio de sesión exitoso" };
+    } catch (error) {
+      logger.error(`Error en inicio de sesión: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}` };
+    }
+  }
+  
+  async cerrarSesion() {
+    try {
+      if (!this.estado.activo) {
+        return { exito: true, mensaje: "No hay sesión activa" };
+      }
+      
+      // Detener monitoreos
+      this.detenerMonitorInactividad();
+      
+      // Detener monitor de red
+      if (this.modulos.monitorRed && this.estado.modulosActivos.monitorRed) {
+        this.modulos.monitorRed.detenerMonitoreo();
+      }
+      
+      // Guardar estadísticas y asegurar el sistema
+      for (const [nombre, modulo] of Object.entries(this.modulos)) {
+        if (typeof modulo.cerrar === 'function') {
+          await modulo.cerrar();
+        }
+      }
+      
+      // Actualizar estado
+      const usuario = this.estado.usuarioActual;
+      this.estado.activo = false;
+      this.estado.usuarioActual = null;
+      this.estado.inicioSesion = null;
+      
+      logger.info(`Sesión cerrada para ${usuario}`);
+      
+      return { exito: true, mensaje: "Sesión cerrada correctamente" };
+    } catch (error) {
+      logger.error(`Error al cerrar sesión: ${error}`);
+      return { exito: false, mensaje: `Error: ${error.message}` };
+    }
+  }
+  
+  iniciarMonitorInactividad() {
+    if (this.monitorInactividad) {
+      clearInterval(this.monitorInactividad);
+    }
+    
+    this.ultimaActividad = Date.now();
+    this.detenerMonitor = false;
+    
+    this.monitorInactividad = setInterval(() => {
+      if (this.detenerMonitor) {
+        clearInterval(this.monitorInactividad);
+        this.monitorInactividad = null;
+        return;
+      }
+      
+      const tiempoActual = Date.now();
+      const tiempoInactividad = tiempoActual - this.ultimaActividad;
+      
+      if (tiempoInactividad > this.configuracion.general.tiempoInactividad * 1000) {
+        logger.info("Bloqueando sistema por inactividad");
+        this.bloquearSistema("inactividad");
+        clearInterval(this.monitorInactividad);
+        this.monitorInactividad = null;
+      }
+    }, 5000); // Verificar cada 5 segundos
+  }
+  
+  detenerMonitorInactividad() {
+    if (this.monitorInactividad) {
+      this.detenerMonitor = true;
+      clearInterval(this.monitorInactividad);
+      this.monitorInactividad = null;
+    }
+  }
+  
+  registrarActividad() {
+    this.ultimaActividad = Date.now();
+  }
+  
+  bloquearSistema(motivo = "manual") {
+    // Guardar el estado
+    logger.info(`Sistema bloqueado: ${motivo}`);
+    this.estado.bloqueado = true;
+    this.estado.motivoBloqueo = motivo;
+    
+    // Bloquear interfaces sensibles
+    for (const [nombre, modulo] of Object.entries(this.modulos)) {
+      if (typeof modulo.bloquear === 'function') {
+        modulo.bloquear();
+      }
+    }
+    
+    // Enviar notificación si es necesario
+    if (motivo !== "manual" && this.configuracion.capturaIntrusos.notificacionIntruso) {
+      this.notificarEvento("sistema_bloqueado", { motivo });
+    }
+    
+    return { exito: true, mensaje: `Sistema bloqueado: ${motivo}` };
+  }
+  
+  async desbloquearSistema(credenciales) {
+    if (!this.estado.bloqueado) {
+      return { exito: true, mensaje: "El sistema no está bloqueado" };
+    }
+    
+    // Verificar credenciales para desbloqueo
+    const usuario = this.estado.usuarioActual;
+    if (!await this.modulos.autenticacion.verificarCredenciales(usuario, credenciales, "desbloqueo")) {
+      logger.warning(`Intento fallido de desbloqueo para ${usuario}`);
+      return { exito: false, mensaje: "Credenciales inválidas para desbloqueo" };
+    }
+    
+    // Desbloquear el sistema
+    this.estado.bloqueado = false;
+    this.estado.motivoBloqueo = null;
+    
+    // Desbloquear interfaces
+    for (const [nombre, modulo] of Object.entries(this.modulos)) {
+      if (typeof modulo.desbloquear === 'function') {
+        modulo.desbloquear();
+      }
+    }
+    
+    // Reiniciar monitor de inactividad
+    this.registrarActividad();
+    
+    logger.info(`Sistema desbloqueado por ${usuario}`);
+    return { exito: true, mensaje: "Sistema desbloqueado correctamente" };
+  }
+  
+  generarConfiguracionPredeterminada() {
+    return {
+      general: {
+        nivelSeguridad: "normal",
+        tiempoInactividad: 300, // segundos (5 minutos)
+        directorioDatos: "./data/blofy",
+        logLevel: "INFO",
+        actualizacionesAutomaticas: true,
+        idioma: "es",
+        tema: "claro"
+      },
+      autenticacion: {
+        metodoPrincipal: "alfanumerico_imagenes",
+        segundosFactor: "codigo_qr",
+        biometriaHabilitada: false,
+        intentosMaximos: 3,
+        bloqueoTemporal: 300, // segundos (5 minutos)
+        forzarCambioContrasena: 90, // días
+        complejidadContrasena: "alta", // baja, media, alta, extrema
+        longitudMinima: 12,
+        requerirMayusculas: true,
+        requerirMinusculas: true,
+        requerirNumeros: true,
+        requerirSimbolos: true,
+        almacenarHistorial: 5, // Últimas 5 contraseñas
+        bloquearInactividad: true
+      },
+      imagenEncriptada: {
+        numeroImagenes: 9, // 3x3
+        imagenesClave: 4,
+        temaImagenes: "abstracto", // abstracto, naturaleza, geometrico, personalizado
+        permitirPersonalizar: true,
+        tiempoMaximoSeleccion: 60, // segundos
+        aleatorizacionPosicion: true
+      },
+      codigoQr: {
+        nivelCorreccion: "H", // L, M, Q, H - en orden de menor a mayor corrección
+        tamano: 200, // pixels
+        duracionToken: 30, // segundos
+        incluirMac: true,
+        incluirIp: true,
+        capasEncriptacion: 3,
+        formato: "PNG"
+      },
+      bovedaContrasenas: {
+        encriptacion: "AES-256",
+        rotacionAutomatica: true,
+        intervaloRotacion: 30, // días
+        sincronizacion: true,
+        respaldoAutomatico: true,
+        intervaloRespaldo: 7, // días
+        numeroRespaldos: 5,
+        generacionAutomatica: true,
+        longitudContrasenas: 20,
+        categoriasPredefinidas: ["Web", "Email", "Financiero", "Trabajo", "Personal", "Redes Sociales"]
+      },
+      documentoSeguro: {
+        encriptacion: "AES-256",
+        incluirIdentificadorRed: true,
+        validarMac: true,
+        validarIp: false, // Por defecto falso para permitir cambio de redes
+        autodestruirIntentos: 5,
+        permitirVisualizacionTemporal: true,
+        tiempoVisualizacion: 300, // segundos (5 minutos)
+        watermark: true
+      },
+      antivirus: {
+        monitoreoActivo: true,
+        analisisProgramado: true,
+        intervaloAnalisis: 86400, // segundos (24 horas)
+        deteccionComportamiento: true,
+        actualizacionAutomatica: true,
+        intervaloActualizacion: 86400, // segundos (24 horas)
+        nivelHeuristica: "alto", // bajo, medio, alto, extremo
+        cuarentenaAutomatica: true,
+        bloqueoRedesSociales: false,
+        verificarDescargas: true,
+        verificarEmails: true,
+        maximaPrecisionIa: true
+      },
+      monitorRed: {
+        monitoreoActivo: true,
+        intervaloPaquetes: 1000, // milisegundos entre muestreos
+        guardadoEstadisticas: true,
+        directorioEstadisticas: './estadisticas_red',
+        monitorearPuertos: true,
+        puertosVigilados: [22, 23, 25, 80, 443, 3306, 3389, 8080, 8888],
+        limiteDuracionConexion: 3600, // segundos
+        limiteConexionesIP: 100, // por IP
+        limiteAnchoBanda: 10 * 1024 * 1024, // 10 MB/s
+        detectarEscaneos: true,
+        umbralesSospechosos: {
+          conexionesRapidas: 10, // conexiones en menos de 1 segundo
+          puertosDistintos: 5, // puertos distintos desde una misma IP
+          conexionesFallidas: 5 // intentos fallidos a un mismo puerto
+        },
+        guardarTrafico: false,
+        maxTiempoGuardado: 7 * 24 * 60 * 60, // 1 semana en segundos
+        deteccionIntrusiones: true,
+        notificarAnomalias: true,
+        nivelDetalleLog: 'medio' // bajo, medio, alto
+      },
+      biometria: {
+        habilitado: false,
+        reconocimientoFacial: true,
+        reconocimientoVoz: false,
+        huellaDigital: false,
+        umbralReconocimientoFacial: 0.6,
+        capturasRequeridas: 5,
+        actualizacionAutomatica: true,
+        intervaloActualizacion: 30, // días
+        antiSpoofing: true
+      },
+      capturaIntrusos: {
+        habilitado: true,
+        capturarImagen: true,
+        capturarPantalla: true,
+        registroTeclas: false, // Consideraciones legales
+        notificacionIntruso: true,
+        emailAlerta: "",
+        intentosParaCaptura: 3,
+        guardarEventos: true,
+        tiempoRetencion: 30, // días
+      },
+      modoPortatil: {
+        habilitado: false,
+        autoDestruccion: false,
+        intentosMaximosPortatil: 5,
+        encriptacionCompleta: true,
+        verificarDispositivo: true
+      },
+      sincronizacionNube: {
+        habilitado: false,
+        proveedor: "", // dropbox, onedrive, google_drive, personalizado
+        encriptacionAntesSubida: true,
+        intervaloSincronizacion: 3600, // segundos (1 hora)
+        verificacionArchivos: true,
+        sincronizarConfiguracion: true,
+        sincronizarBoveda: true,
+        sincronizarDocumentos: true,
+        sincronizarImagenes: false
+      },
+      controlRemoto: {
+        habilitado: false,
+        puertoServidor: 8443,
+        requiereAutenticacionDoble: true,
+        limiteSesion: 1800, // segundos (30 minutos)
+        registroActividad: true,
+        permitirBloqueoRemoto: true,
+        permitirBorradoRemoto: false
+      },
+      plugins: {
+        habilitado: false,
+        directorioPlugins: "plugins",
+        verificarFirma: true,
+        pluginsActivos: []
+      }
+    };
+  }
+  
+  guardarConfiguracion(ruta = null) {
+    if (!ruta) {
+      ruta = `${this.configuracion.general.directorioDatos}/configuracion.json`;
+    }
+    
+    try {
+      // Crear directorio si no existe
+      const directorio = path.dirname(ruta);
+      if (!fs.existsSync(directorio)) {
+        fs.mkdirSync(directorio, { recursive: true });
+      }
+      
+      // Guardar configuración
+      fs.writeFileSync(ruta, JSON.stringify(this.configuracion, null, 2));
+      
+      logger.info(`Configuración guardada en: ${ruta}`);
+      return true;
+    } catch (error) {
+      logger.error(`Error al guardar configuración: ${error}`);
+      return false;
+    }
+  }
+  
+  obtenerEstadoSistema() {
+    const estadoActual = {
+      version: this.version,
+      activo: this.estado.activo,
+      usuario: this.estado.usuarioActual,
+      tiempoActivo: null,
+      modulosActivos: 0,
+      nivelSeguridad: this.estado.nivelSeguridad,
+      modoPortatil: this.estado.modoPortatil,
+      estadisticas: {}
+    };
+    
+    // Calcular tiempo activo
+    if (this.estado.inicioSesion) {
+      const inicio = new Date(this.estado.inicioSesion);
+      const diferencia = new Date() - inicio;
+      const horas = Math.floor(diferencia / 3600000);
+      const minutos = Math.floor((diferencia % 3600000) / 60000);
+      const segundos = Math.floor((diferencia % 60000) / 1000);
+      estadoActual.tiempoActivo = `${horas.toString().padStart(2, '0')}:${minutos.toString().padStart(2, '0')}:${segundos.toString().padStart(2, '0')}`;
+    }
+    
+    // Contar módulos activos
+    estadoActual.modulosActivos = Object.values(this.estado.modulosActivos).filter(Boolean).length;
+    
+    // Recopilar estadísticas de cada módulo
+    for (const [nombre, modulo] of Object.entries(this.modulos)) {
+      if (typeof modulo.obtenerEstadisticas === 'function') {
+        try {
+          estadoActual.estadisticas[nombre] = modulo.obtenerEstadisticas();
+        } catch (error) {
+          logger.error(`Error al obtener estadísticas de ${nombre}: ${error}`);
+        }
+      }
+    }
+    
+    return estadoActual;
+  }
+  
+  notificarEvento(tipo, datos) {
+    logger.info(`Evento de sistema: ${tipo}`);
+    
+    // Procesar según tipo de evento
+    if (tipo === "anomalia_red") {
+      // Notificar anomalía de red
+      if (this.configuracion.monitorRed.notificarAnomalias) {
+        logger.warning(`Anomalía de red detectada: ${datos.tipo} desde IP ${datos.ip}`);
+        
+        // Si hay alto riesgo, considerar bloquear
+        if (datos.nivelRiesgo === 'alto') {
+          if (this.modulos.monitorRed) {
+            this.modulos.monitorRed.sugerirBloqueoIP(datos.ip, `Anomalía de alto riesgo: ${datos.tipo}`);
+          }
+        }
+      }
+    } else if (tipo === "intento_sospechoso") {
+      // Notificar intento sospechoso de acceso
+      logger.warning(`Intento sospechoso: ${JSON.stringify(datos)}`);
+      
+      // Capturar intruso si está configurado
+      if (this.configuracion.capturaIntrusos.habilitado) {
+        this.modulos.capturaIntrusos.capturarEvento("intento_sospechoso", datos);
+      }
+    } else if (tipo === "malware_detectado") {
+      // Notificar malware detectado
+      logger.warning(`Malware detectado: ${JSON.stringify(datos)}`);
+      
+      // Cuarentena automática si está configurado
+      if (this.configuracion.antivirus.cuarentenaAutomatica) {
+        this.modulos.antivirus.ponerEnCuarentena(datos.ruta, datos.tipo);
+      }
+    } else if (tipo === "autenticacion_fallida") {
+      // Notificar autenticación fallida
+      logger.warning(`Autenticación fallida: ${JSON.stringify(datos)}`);
+      
+      // Incrementar contador de intentos fallidos
+      this.estado.intentosFallidos++;
+      
+      // Verificar si excede el máximo
+      if (this.estado.intentosFallidos >= this.configuracion.autenticacion.intentosMaximos) {
+        this.bloquearSistema("intentos_maximos");
+      }
+    }
+    // Otros eventos posibles: sincronizacion_completada, documento_accedido, etc.
+  }
+  
+  sugerirBloqueoIP(ip, motivo, detalles = null) {
+    logger.warning(`Sugerencia de bloqueo para IP ${ip}: ${motivo}`);
+    
+    // Crear registro de la sugerencia
+    const registro = {
+      ip,
+      motivo,
+      timestamp: new Date().toISOString(),
+      detalles: detalles || {}
+    };
+    
+    // Guardar en registro de IPs a bloquear
+    const rutaRegistro = `${this.configuracion.general.directorioDatos}/monitor_red/ips_bloqueadas.json`;
+    
+    try {
+      // Cargar registro existente o crear nuevo
+      let registros = [];
+      if (fs.existsSync(rutaRegistro)) {
+        registros = JSON.parse(fs.readFileSync(rutaRegistro, 'utf8'));
+      }
+      
+      // Agregar nuevo registro
+      registros.push(registro);
+      
+      // Guardar actualizado
+      fs.writeFileSync(rutaRegistro, JSON.stringify(registros, null, 2));
+      
+      logger.info(`IP ${ip} agregada a la lista de sugerencias de bloqueo`);
+      return true;
+    } catch (error) {
+      logger.error(`Error al guardar sugerencia de bloqueo IP: ${error}`);
+      return false;
+    }
+  }
+  
+  async actualizarSistema() {
+    logger.info("Buscando actualizaciones...");
+    
+    try {
+      // En una implementación real, aquí verificaríamos si hay actualizaciones disponibles
+      
+      // Simulación de verificación
+      const hayActualizacion = Math.random() > 0.5;
+      
+      if (hayActualizacion) {
+        logger.info("Nueva versión disponible. Actualizando...");
+        
+        // Simulación de actualización
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        
+        // Actualizar versión
+        const versionActual = this.version.split('.');
+        versionActual[2] = (parseInt(versionActual[2]) + 1).toString();
+        this.version = versionActual.join('.');
+        
+        this.estado.ultimaActualizacion = new Date().toISOString();
+        logger.info(`Sistema actualizado a versión ${this.version}`);
+        return { exito: true, mensaje: `Sistema actualizado a versión ${this.version}` };
+      } else {
+        logger.info("El sistema ya está actualizado");
+        return { exito: true, mensaje: "El sistema ya está actualizado" };
+      }
+    } catch (error) {
+      logger.error(`Error durante la actualización: ${error}`);
+      return { exito: false, mensaje: `Error durante la actualización: ${error.message}` };
+    }
+  }
+}
+
+// Exportar la clase
+module.exports = GestorPrincipal;

@@ -1,0 +1,1462 @@
+// ========================================================
+// MÓDULO: PROTECCIÓN DE DOCUMENTOS
+// ========================================================
+
+class ProteccionDocumentos {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Sistema de Protección de Documentos';
+    this.activo = false;
+    this.configuracion = {
+      nivelEncriptacionDefecto: 'alto', // bajo, medio, alto, crítico
+      directorioDocumentos: './documentos_protegidos',
+      extensionesPermitidas: [
+        // Documentos
+        'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'rtf', 'odt', 'ods', 'odp', 'dwg',
+        // Imágenes
+        'jpg', 'jpeg', 'png', 'gif', 'bmp', 'tiff', 'svg',
+        // Audio/Video
+        'mp3', 'mp4', 'avi', 'mov', 'wmv', 'wav', 'flac',
+        // Comprimidos
+        'zip', 'rar', '7z', 'tar', 'gz',
+        // Otros
+        'xml', 'json', 'csv', 'html', 'md'
+      ],
+      tamanoMaximoMB: 1024, // 1 GB
+      permitirCompartir: true,
+      tiempoExpiracionAcceso: 86400, // 24 horas en segundos
+      verificacionContinua: true,
+      intervaloVerificacion: 60, // segundos
+      borradoSeguro: true,
+      permitirRecuperar: false,
+      backupAutomatico: true
+    };
+    this.documentosProtegidos = new Map(); // caché de documentos protegidos
+    this.dispositivosAutorizados = new Map(); // caché de dispositivos autorizados
+    this.sesionesAcceso = new Map(); // sesiones de acceso a documentos
+    this.verificacionTimer = null;
+  }
+  
+  async inicializar() {
+    // Crear directorio si no existe
+    if (!fs.existsSync(this.configuracion.directorioDocumentos)) {
+      fs.mkdirSync(this.configuracion.directorioDocumentos, { recursive: true });
+    }
+    
+    // Crear subdirectorios para mejor organización
+    const subdirectorios = ['encriptados', 'metadatos', 'temporal'];
+    for (const subdirectorio of subdirectorios) {
+      const ruta = path.join(this.configuracion.directorioDocumentos, subdirectorio);
+      if (!fs.existsSync(ruta)) {
+        fs.mkdirSync(ruta, { recursive: true });
+      }
+    }
+    
+    // Cargar documentos protegidos en caché
+    await this.cargarDocumentosProtegidos();
+    
+    // Iniciar verificación periódica si está configurado
+    if (this.configuracion.verificacionContinua) {
+      this.iniciarVerificacionPeriodica();
+    }
+    
+    // Activar el sistema
+    this.activo = true;
+    logger.info(`${this.nombre} inicializado`);
+    
+    return true;
+  }
+  
+  async cargarDocumentosProtegidos() {
+    try {
+      // Consultar la base de datos para obtener todos los documentos protegidos
+      const documentos = await new Promise((resolve, reject) => {
+        this.sistema.db.all(
+          'SELECT * FROM documentos_protegidos',
+          [],
+          (err, rows) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(rows);
+            }
+          }
+        );
+      });
+      
+      // Cargar en caché
+      for (const documento of documentos) {
+        this.documentosProtegidos.set(documento.id, documento);
+        
+        // Cargar dispositivos autorizados
+        try {
+          const dispositivosAutorizados = JSON.parse(documento.dispositivos_autorizados || '[]');
+          this.dispositivosAutorizados.set(documento.id, dispositivosAutorizados);
+        } catch (error) {
+          logger.error(`Error al parsear dispositivos autorizados para documento ${documento.id}: ${error.message}`);
+          this.dispositivosAutorizados.set(documento.id, []);
+        }
+      }
+      
+      logger.info(`${documentos.length} documentos protegidos cargados en caché`);
+    } catch (error) {
+      logger.error(`Error al cargar documentos protegidos: ${error.message}`);
+    }
+  }
+  
+  iniciarVerificacionPeriodica() {
+    // Cancelar timer existente si lo hay
+    if (this.verificacionTimer) {
+      clearInterval(this.verificacionTimer);
+    }
+    
+    // Iniciar nuevo timer
+    this.verificacionTimer = setInterval(() => {
+      this.verificarDocumentosAccedidos();
+    }, this.configuracion.intervaloVerificacion * 1000);
+    
+    logger.info(`Verificación periódica de documentos iniciada (intervalo: ${this.configuracion.intervaloVerificacion} segundos)`);
+  }
+  
+  verificarDocumentosAccedidos() {
+    // Verificar todas las sesiones de acceso activas
+    const ahora = new Date();
+    
+    for (const [sesionId, sesion] of this.sesionesAcceso.entries()) {
+      // Verificar expiración
+      if (ahora > new Date(sesion.expiracion)) {
+        // Sesión expirada, cerrarla
+        this.sesionesAcceso.delete(sesionId);
+        continue;
+      }
+      
+      // Verificar si el dispositivo sigue autorizado
+      const dispositivosAutorizados = this.dispositivosAutorizados.get(sesion.documentoId) || [];
+      const dispositivoAutorizado = dispositivosAutorizados.some(d => d.id === sesion.dispositivoId);
+      
+      if (!dispositivoAutorizado) {
+        // Dispositivo ya no autorizado, cerrar sesión y notificar
+        this.sesionesAcceso.delete(sesionId);
+        
+        logger.warn(`Acceso revocado a documento ${sesion.documentoId} para dispositivo ${sesion.dispositivoId}`);
+        
+        // Notificar
+        this.sistema.eventBus.publicar('documento:acceso:denegado', {
+          documentoId: sesion.documentoId,
+          dispositivoId: sesion.dispositivoId,
+          razon: 'Dispositivo no autorizado',
+          modulo: 'proteccion_documentos'
+        });
+        
+        continue;
+      }
+      
+      // Verificar identificadores de red
+      if (this.configuracion.verificacionContinua && sesion.identificadoresRed) {
+        const identificadoresActuales = this.obtenerIdentificadoresRed();
+        const verificacion = this.verificarIdentificadoresRed(
+          identificadoresActuales,
+          sesion.identificadoresRed
+        );
+        
+        if (!verificacion.valido) {
+          // Identificadores de red cambiaron, cerrar sesión y notificar
+          this.sesionesAcceso.delete(sesionId);
+          
+          logger.warn(`Identificadores de red cambiados para sesión ${sesionId}, acceso revocado`);
+          
+          // Notificar
+          this.sistema.eventBus.publicar('documento:acceso:denegado', {
+            documentoId: sesion.documentoId,
+            dispositivoId: sesion.dispositivoId,
+            razon: `Identificadores de red cambiados: ${verificacion.razon}`,
+            modulo: 'proteccion_documentos'
+          });
+        }
+      }
+    }
+  }
+  
+  async protegerDocumento(archivo, opciones = {}) {
+    if (!this.activo) {
+      throw new Error('El sistema de protección de documentos no está activo');
+    }
+    
+    try {
+      // Validar opciones
+      const usuarioId = opciones.usuarioId;
+      if (!usuarioId) {
+        throw new Error('Se requiere un ID de usuario para proteger el documento');
+      }
+      
+      // Verificar que el usuario existe
+      const usuario = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT id, usuario FROM usuarios WHERE id = ?',
+          [usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Usuario no encontrado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Validar archivo
+      if (!archivo || !archivo.path || !archivo.nombre) {
+        throw new Error('Formato de archivo inválido');
+      }
+      
+      // Verificar extensión
+      const extension = path.extname(archivo.nombre).toLowerCase().substring(1);
+      if (!this.configuracion.extensionesPermitidas.includes(extension)) {
+        throw new Error(`Extensión de archivo no permitida: ${extension}`);
+      }
+      
+      // Verificar tamaño
+      const stats = fs.statSync(archivo.path);
+      const tamanoMB = stats.size / (1024 * 1024);
+      if (tamanoMB > this.configuracion.tamanoMaximoMB) {
+        throw new Error(`El archivo excede el tamaño máximo permitido (${this.configuracion.tamanoMaximoMB} MB)`);
+      }
+      
+      // Crear ID único para el documento
+      const documentoId = uuid.v4();
+      
+      // Determinar nivel de protección
+      const nivelProteccion = opciones.nivelProteccion || this.configuracion.nivelEncriptacionDefecto;
+      
+      // Obtener información del dispositivo actual
+      const infoDispositivo = this.obtenerInfoDispositivo();
+      
+      // Establecer dispositivos autorizados
+      let dispositivosAutorizados = [infoDispositivo];
+      
+      if (opciones.dispositivosAutorizados && Array.isArray(opciones.dispositivosAutorizados)) {
+        dispositivosAutorizados = [...dispositivosAutorizados, ...opciones.dispositivosAutorizados];
+      }
+      
+      // Calcular hash del archivo original
+      const hashOriginal = await this.calcularHashArchivo(archivo.path);
+      
+      // Crear ruta para el archivo encriptado
+      const nombreEncriptado = `${documentoId}.enc`;
+      const rutaEncriptada = path.join(
+        this.configuracion.directorioDocumentos,
+        'encriptados',
+        nombreEncriptado
+      );
+      
+      // Encriptar el archivo
+      await this.encriptarArchivo(
+        archivo.path,
+        rutaEncriptada,
+        {
+          usuarioId,
+          documentoId,
+          nivelProteccion,
+          dispositivosAutorizados: dispositivosAutorizados.map(d => d.id)
+        }
+      );
+      
+      // Generar identificadores de acceso
+      const IMV = this.generarIdentificadorIMV(
+        infoDispositivo.id,
+        infoDispositivo.mac,
+        infoDispositivo.ip
+      );
+      
+      // Guardar metadatos
+      const metadatos = {
+        id: documentoId,
+        nombreOriginal: archivo.nombre,
+        extension,
+        tamano: stats.size,
+        hashOriginal,
+        fechaProteccion: new Date().toISOString(),
+        usuarioId,
+        nivelProteccion,
+        dispositivosAutorizados,
+        IMV
+      };
+      
+      const rutaMetadatos = path.join(
+        this.configuracion.directorioDocumentos,
+        'metadatos',
+        `${documentoId}.json`
+      );
+      
+      fs.writeFileSync(rutaMetadatos, JSON.stringify(metadatos, null, 2));
+      
+      // Guardar en la base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          `INSERT INTO documentos_protegidos
+           (id, usuario_id, nombre_archivo, ruta_encriptada, hash_original, 
+            fecha_proteccion, dispositivos_autorizados, nivel_proteccion)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            documentoId,
+            usuarioId,
+            archivo.nombre,
+            rutaEncriptada,
+            hashOriginal,
+            metadatos.fechaProteccion,
+            JSON.stringify(dispositivosAutorizados),
+            nivelProteccion
+          ],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Actualizar caché
+      this.documentosProtegidos.set(documentoId, {
+        id: documentoId,
+        usuario_id: usuarioId,
+        nombre_archivo: archivo.nombre,
+        ruta_encriptada: rutaEncriptada,
+        hash_original: hashOriginal,
+        fecha_proteccion: metadatos.fechaProteccion,
+        dispositivos_autorizados: JSON.stringify(dispositivosAutorizados),
+        nivel_proteccion: nivelProteccion
+      });
+      
+      this.dispositivosAutorizados.set(documentoId, dispositivosAutorizados);
+      
+      // Notificar
+      this.sistema.eventBus.publicar('documento:protegido', {
+        documentoId,
+        usuarioId,
+        nombreArchivo: archivo.nombre,
+        nivelProteccion,
+        modulo: 'proteccion_documentos'
+      });
+      
+      logger.info(`Documento protegido: ${archivo.nombre} (ID: ${documentoId})`);
+      
+      return {
+        documentoId,
+        nombreOriginal: archivo.nombre,
+        nivelProteccion,
+        fechaProteccion: metadatos.fechaProteccion,
+        tamano: stats.size,
+        dispositivosAutorizados: dispositivosAutorizados.length,
+        IMV
+      };
+    } catch (error) {
+      logger.error(`Error al proteger documento: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async encriptarArchivo(rutaOrigen, rutaDestino, opciones) {
+    return new Promise((resolve, reject) => {
+      try {
+        // Generar clave de encriptación basada en opciones
+        const clave = this.generarClaveEncriptacion(opciones);
+        
+        // Preparar algoritmo de encriptación según nivel de protección
+        let algoritmo;
+        switch (opciones.nivelProteccion) {
+          case 'crítico':
+            algoritmo = 'aes-256-gcm';
+            break;
+          case 'alto':
+            algoritmo = 'aes-256-cbc';
+            break;
+          case 'medio':
+            algoritmo = 'aes-192-cbc';
+            break;
+          case 'bajo':
+          default:
+            algoritmo = 'aes-128-cbc';
+            break;
+        }
+        
+        // Generar IV aleatorio
+        const iv = crypto.randomBytes(16);
+        
+        // Abrir streams
+        const readStream = fs.createReadStream(rutaOrigen);
+        const writeStream = fs.createWriteStream(rutaDestino);
+        
+        // Escribir IV al principio del archivo
+        writeStream.write(iv);
+        
+        // Crear cipher
+        const cipher = crypto.createCipheriv(algoritmo, clave, iv);
+        
+        // Capturar authTag si es GCM
+        let authTag = null;
+        if (algoritmo.includes('gcm')) {
+          readStream.pipe(cipher).pipe(writeStream);
+          
+          writeStream.on('finish', () => {
+            // Obtener authTag
+            authTag = cipher.getAuthTag();
+            
+            // Escribir authTag al final del archivo
+            fs.appendFileSync(rutaDestino, authTag);
+            
+            // Guardar metadatos de encriptación
+            const metadatosEnc = {
+              algoritmo,
+              ivHex: iv.toString('hex'),
+              authTagHex: authTag ? authTag.toString('hex') : null,
+              dispositivosAutorizados: opciones.dispositivosAutorizados
+            };
+            
+            // Guardar metadatos de encriptación junto al archivo
+            fs.writeFileSync(
+              `${rutaDestino}.meta`,
+              JSON.stringify(metadatosEnc, null, 2)
+            );
+            
+            resolve({
+              rutaDestino,
+              algoritmo,
+              iv: iv.toString('hex'),
+              authTag: authTag ? authTag.toString('hex') : null
+            });
+          });
+          
+          writeStream.on('error', reject);
+        } else {
+          // Para otros modos de cifrado
+          readStream.pipe(cipher).pipe(writeStream);
+          
+          writeStream.on('finish', () => {
+            // Guardar metadatos de encriptación
+            const metadatosEnc = {
+              algoritmo,
+              ivHex: iv.toString('hex'),
+              dispositivosAutorizados: opciones.dispositivosAutorizados
+            };
+            
+            // Guardar metadatos de encriptación junto al archivo
+            fs.writeFileSync(
+              `${rutaDestino}.meta`,
+              JSON.stringify(metadatosEnc, null, 2)
+            );
+            
+            resolve({
+              rutaDestino,
+              algoritmo,
+              iv: iv.toString('hex')
+            });
+          });
+          
+          writeStream.on('error', reject);
+        }
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+  
+  generarClaveEncriptacion(opciones) {
+    // Crear una clave única para el documento basada en varios factores
+    const elementosHash = [
+      opciones.documentoId,
+      opciones.usuarioId,
+      ...opciones.dispositivosAutorizados,
+      process.env.DOCUMENTO_SECRET || 'blofy_defender_doc_secret'
+    ];
+    
+    // Generar hash
+    const hash = crypto
+      .createHash('sha256')
+      .update(elementosHash.join(':'))
+      .digest();
+    
+    return hash;
+  }
+  
+  async calcularHashArchivo(rutaArchivo) {
+    return new Promise((resolve, reject) => {
+      try {
+        const hash = crypto.createHash('sha256');
+        const stream = fs.createReadStream(rutaArchivo);
+        
+        stream.on('data', (data) => {
+          hash.update(data);
+        });
+        
+        stream.on('end', () => {
+          resolve(hash.digest('hex'));
+        });
+        
+        stream.on('error', reject);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+  
+  async obtenerDocumentosUsuario(usuarioId) {
+    try {
+      // Consultar la base de datos para obtener los documentos del usuario
+      const documentos = await new Promise((resolve, reject) => {
+        this.sistema.db.all(
+          `SELECT id, nombre_archivo, fecha_proteccion, nivel_proteccion 
+           FROM documentos_protegidos 
+           WHERE usuario_id = ? 
+           ORDER BY fecha_proteccion DESC`,
+          [usuarioId],
+          (err, rows) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(rows);
+            }
+          }
+        );
+      });
+      
+      return documentos;
+    } catch (error) {
+      logger.error(`Error al obtener documentos del usuario: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async obtenerDetallesDocumento(documentoId, usuarioId) {
+    try {
+      // Verificar que el documento existe y pertenece al usuario
+      const documento = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM documentos_protegidos WHERE id = ? AND usuario_id = ?',
+          [documentoId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Documento no encontrado o no autorizado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Obtener lista de dispositivos autorizados
+      let dispositivosAutorizados = [];
+      try {
+        dispositivosAutorizados = JSON.parse(documento.dispositivos_autorizados || '[]');
+      } catch (error) {
+        logger.error(`Error al parsear dispositivos autorizados: ${error.message}`);
+      }
+      
+      // Devolver detalles sin la ruta encriptada por seguridad
+      const detalles = {
+        id: documento.id,
+        nombreArchivo: documento.nombre_archivo,
+        fechaProteccion: documento.fecha_proteccion,
+        nivelProteccion: documento.nivel_proteccion,
+        hashOriginal: documento.hash_original,
+        dispositivosAutorizados: dispositivosAutorizados.map(d => ({
+          id: d.id,
+          nombre: d.nombre,
+          tipo: d.tipo,
+          sistema: d.sistema,
+          fechaAutorizacion: d.fechaRegistro
+        }))
+      };
+      
+      return detalles;
+    } catch (error) {
+      logger.error(`Error al obtener detalles del documento: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async solicitarAccesoDocumento(documentoId, usuarioId) {
+    if (!this.activo) {
+      throw new Error('El sistema de protección de documentos no está activo');
+    }
+    
+    try {
+      // Verificar que el documento existe y el usuario tiene permisos
+      const documento = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM documentos_protegidos WHERE id = ? AND usuario_id = ?',
+          [documentoId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Documento no encontrado o no autorizado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Obtener información del dispositivo actual
+      const infoDispositivo = this.obtenerInfoDispositivo();
+      
+      // Verificar si el dispositivo actual está autorizado
+      const dispositivosAutorizados = JSON.parse(documento.dispositivos_autorizados || '[]');
+      const dispositivoAutorizado = dispositivosAutorizados.some(d => d.id === infoDispositivo.id);
+      
+      if (!dispositivoAutorizado) {
+        // Si el dispositivo no está autorizado, registrar el intento y denegar acceso
+        logger.warn(`Intento de acceso desde dispositivo no autorizado al documento ${documentoId}`);
+        
+        // Notificar
+        this.sistema.eventBus.publicar('documento:acceso:denegado', {
+          documentoId,
+          usuarioId,
+          nombreArchivo: documento.nombre_archivo,
+          razon: 'Dispositivo no autorizado',
+          dispositivo: infoDispositivo,
+          modulo: 'proteccion_documentos'
+        });
+        
+        throw new Error('Este dispositivo no está autorizado para acceder al documento');
+      }
+      
+      // Obtener identificadores de red actuales
+      const identificadoresRed = this.obtenerIdentificadoresRed();
+      
+      // Generar IMV
+      const IMVActual = this.generarIdentificadorIMV(
+        infoDispositivo.id,
+        identificadoresRed.mac,
+        identificadoresRed.ip
+      );
+      
+      // Verificar identificadores de red si el nivel es alto o crítico
+      if (documento.nivel_proteccion === 'alto' || documento.nivel_proteccion === 'crítico') {
+        // En un sistema real, aquí verificaríamos los identificadores de red
+        // de forma más estricta
+      }
+      
+      // Crear sesión de acceso
+      const sesionId = uuid.v4();
+      const ahora = new Date();
+      const expiracion = new Date(ahora.getTime() + this.configuracion.tiempoExpiracionAcceso * 1000);
+      
+      this.sesionesAcceso.set(sesionId, {
+        sesionId,
+        documentoId,
+        usuarioId,
+        dispositivoId: infoDispositivo.id,
+        inicio: ahora.toISOString(),
+        expiracion: expiracion.toISOString(),
+        identificadoresRed,
+        IMV: IMVActual
+      });
+      
+      // Registrar acceso
+      logger.info(`Acceso concedido al documento ${documentoId} desde dispositivo ${infoDispositivo.id}`);
+      
+      // Notificar
+      this.sistema.eventBus.publicar('documento:acceso', {
+        documentoId,
+        usuarioId,
+        nombreArchivo: documento.nombre_archivo,
+        dispositivo: infoDispositivo,
+        IMV: IMVActual,
+        modulo: 'proteccion_documentos'
+      });
+      
+      return {
+        sesionId,
+        expiracion: expiracion.toISOString(),
+        nombre: documento.nombre_archivo,
+        nivelProteccion: documento.nivel_proteccion,
+        IMV: IMVActual
+      };
+    } catch (error) {
+      logger.error(`Error al solicitar acceso al documento: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async descargarDocumento(sesionId) {
+    if (!this.activo) {
+      throw new Error('El sistema de protección de documentos no está activo');
+    }
+    
+    try {
+      // Verificar sesión
+      if (!this.sesionesAcceso.has(sesionId)) {
+        throw new Error('Sesión de acceso inválida o expirada');
+      }
+      
+      const sesion = this.sesionesAcceso.get(sesionId);
+      
+      // Verificar expiración
+      if (new Date() > new Date(sesion.expiracion)) {
+        this.sesionesAcceso.delete(sesionId);
+        throw new Error('Sesión de acceso expirada');
+      }
+      
+      // Verificar identificadores de red actuales
+      const identificadoresActuales = this.obtenerIdentificadoresRed();
+      const verificacion = this.verificarIdentificadoresRed(
+        identificadoresActuales,
+        sesion.identificadoresRed
+      );
+      
+      if (!verificacion.valido) {
+        // Si los identificadores de red han cambiado, denegar acceso
+        this.sesionesAcceso.delete(sesionId);
+        
+        // Notificar
+        this.sistema.eventBus.publicar('documento:acceso:denegado', {
+          documentoId: sesion.documentoId,
+          usuarioId: sesion.usuarioId,
+          razon: `Identificadores de red cambiados: ${verificacion.razon}`,
+          modulo: 'proteccion_documentos'
+        });
+        
+        throw new Error(`Acceso denegado: Identificadores de red cambiados (${verificacion.razon})`);
+      }
+      
+      // Obtener detalles del documento
+      const documento = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM documentos_protegidos WHERE id = ?',
+          [sesion.documentoId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Documento no encontrado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Verificar que el archivo encriptado existe
+      if (!fs.existsSync(documento.ruta_encriptada)) {
+        throw new Error('El archivo encriptado no existe');
+      }
+      
+      // Leer metadatos de encriptación
+      const rutaMetadatos = `${documento.ruta_encriptada}.meta`;
+      if (!fs.existsSync(rutaMetadatos)) {
+        throw new Error('Metadatos de encriptación no encontrados');
+      }
+      
+      const metadatosEncriptacion = JSON.parse(fs.readFileSync(rutaMetadatos, 'utf8'));
+      
+      // Crear directorio temporal si no existe
+      const directorioTemporal = path.join(
+        this.configuracion.directorioDocumentos,
+        'temporal'
+      );
+      if (!fs.existsSync(directorioTemporal)) {
+        fs.mkdirSync(directorioTemporal, { recursive: true });
+      }
+      
+      // Ruta para el archivo desencriptado
+      const nombreOriginal = documento.nombre_archivo;
+      const rutaTemporal = path.join(
+        directorioTemporal,
+        `${sesion.documentoId}_${Date.now()}_${nombreOriginal}`
+      );
+      
+      // Desencriptar el archivo
+      await this.desencriptarArchivo(
+        documento.ruta_encriptada,
+        rutaTemporal,
+        {
+          usuarioId: sesion.usuarioId,
+          documentoId: sesion.documentoId,
+          nivelProteccion: documento.nivel_proteccion,
+          dispositivosAutorizados: metadatosEncriptacion.dispositivosAutorizados,
+          algoritmo: metadatosEncriptacion.algoritmo,
+          ivHex: metadatosEncriptacion.ivHex,
+          authTagHex: metadatosEncriptacion.authTagHex
+        }
+      );
+      
+      // Verificar hash del archivo desencriptado
+      const hashDesencriptado = await this.calcularHashArchivo(rutaTemporal);
+      
+      if (hashDesencriptado !== documento.hash_original) {
+        // Si el hash no coincide, el archivo ha sido alterado
+        // Eliminar archivo temporal
+        fs.unlinkSync(rutaTemporal);
+        
+        // Notificar
+        this.sistema.eventBus.publicar('documento:acceso:denegado', {
+          documentoId: sesion.documentoId,
+          usuarioId: sesion.usuarioId,
+          razon: 'Integridad del archivo comprometida',
+          modulo: 'proteccion_documentos'
+        });
+        
+        throw new Error('La integridad del archivo ha sido comprometida. Acceso denegado.');
+      }
+      
+      // Refrescar expiración de la sesión
+      const nuevaExpiracion = new Date(Date.now() + this.configuracion.tiempoExpiracionAcceso * 1000);
+      sesion.expiracion = nuevaExpiracion.toISOString();
+      
+      // Devolver ruta del archivo temporal y su expiración
+      return {
+        ruta: rutaTemporal,
+        nombre: nombreOriginal,
+        expiracion: nuevaExpiracion.toISOString()
+      };
+    } catch (error) {
+      logger.error(`Error al descargar documento: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async desencriptarArchivo(rutaOrigen, rutaDestino, opciones) {
+    return new Promise((resolve, reject) => {
+      try {
+        // Generar clave de encriptación basada en opciones
+        const clave = this.generarClaveEncriptacion(opciones);
+        
+        // Leer IV del archivo
+        const iv = Buffer.from(opciones.ivHex, 'hex');
+        
+        // Crear streams
+        let readStream;
+        let decipher;
+        
+        if (opciones.algoritmo.includes('gcm')) {
+          // Para GCM necesitamos el authTag
+          if (!opciones.authTagHex) {
+            throw new Error('Se requiere authTag para desencriptar con GCM');
+          }
+          
+          const authTag = Buffer.from(opciones.authTagHex, 'hex');
+          
+          // Leer el archivo sin IV y sin authTag
+          const stats = fs.statSync(rutaOrigen);
+          const tamanoEncriptado = stats.size - iv.length - authTag.length;
+          
+          // Crear stream de lectura omitiendo el IV al principio
+          const fd = fs.openSync(rutaOrigen, 'r');
+          readStream = fs.createReadStream(rutaOrigen, {
+            fd,
+            start: iv.length,
+            end: iv.length + tamanoEncriptado - 1
+          });
+          
+          // Crear decipher
+          decipher = crypto.createDecipheriv(opciones.algoritmo, clave, iv);
+          decipher.setAuthTag(authTag);
+        } else {
+          // Para otros modos, simplemente omitimos el IV
+          const stats = fs.statSync(rutaOrigen);
+          const tamanoEncriptado = stats.size - iv.length;
+          
+          // Crear stream de lectura omitiendo el IV al principio
+          const fd = fs.openSync(rutaOrigen, 'r');
+          readStream = fs.createReadStream(rutaOrigen, {
+            fd,
+            start: iv.length,
+            end: stats.size - 1
+          });
+          
+          // Crear decipher
+          decipher = crypto.createDecipheriv(opciones.algoritmo, clave, iv);
+        }
+        
+        // Crear stream de escritura
+        const writeStream = fs.createWriteStream(rutaDestino);
+        
+        // Pipear streams
+        readStream.pipe(decipher).pipe(writeStream);
+        
+        writeStream.on('finish', () => {
+          resolve(rutaDestino);
+        });
+        
+        writeStream.on('error', (err) => {
+          reject(err);
+        });
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+  
+  async autorizarDispositivo(documentoId, usuarioId, infoDispositivo) {
+    try {
+      // Verificar que el documento existe y pertenece al usuario
+      const documento = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM documentos_protegidos WHERE id = ? AND usuario_id = ?',
+          [documentoId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Documento no encontrado o no autorizado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Obtener lista actual de dispositivos autorizados
+      let dispositivosAutorizados = [];
+      try {
+        dispositivosAutorizados = JSON.parse(documento.dispositivos_autorizados || '[]');
+      } catch (error) {
+        logger.error(`Error al parsear dispositivos autorizados: ${error.message}`);
+      }
+      
+      // Verificar si el dispositivo ya está autorizado
+      const dispositivoExistente = dispositivosAutorizados.findIndex(d => d.id === infoDispositivo.id);
+      
+      if (dispositivoExistente !== -1) {
+        // Actualizar información del dispositivo
+        dispositivosAutorizados[dispositivoExistente] = {
+          ...infoDispositivo,
+          fechaActualizacion: new Date().toISOString()
+        };
+      } else {
+        // Agregar nuevo dispositivo
+        dispositivosAutorizados.push({
+          ...infoDispositivo,
+          fechaRegistro: new Date().toISOString()
+        });
+      }
+      
+      // Actualizar en base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'UPDATE documentos_protegidos SET dispositivos_autorizados = ? WHERE id = ?',
+          [JSON.stringify(dispositivosAutorizados), documentoId],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Actualizar caché
+      this.dispositivosAutorizados.set(documentoId, dispositivosAutorizados);
+      
+      // Actualizar documento en caché
+      if (this.documentosProtegidos.has(documentoId)) {
+        const docCached = this.documentosProtegidos.get(documentoId);
+        docCached.dispositivos_autorizados = JSON.stringify(dispositivosAutorizados);
+      }
+      
+      logger.info(`Dispositivo ${infoDispositivo.id} autorizado para documento ${documentoId}`);
+      
+      return {
+        exito: true,
+        dispositivosAutorizados: dispositivosAutorizados.length,
+        mensaje: dispositivoExistente !== -1 ? 
+          'Información de dispositivo actualizada' : 
+          'Dispositivo autorizado correctamente'
+      };
+    } catch (error) {
+      logger.error(`Error al autorizar dispositivo: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async revocarDispositivo(documentoId, usuarioId, dispositivoId) {
+    try {
+      // Verificar que el documento existe y pertenece al usuario
+      const documento = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM documentos_protegidos WHERE id = ? AND usuario_id = ?',
+          [documentoId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Documento no encontrado o no autorizado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Obtener lista actual de dispositivos autorizados
+      let dispositivosAutorizados = [];
+      try {
+        dispositivosAutorizados = JSON.parse(documento.dispositivos_autorizados || '[]');
+      } catch (error) {
+        logger.error(`Error al parsear dispositivos autorizados: ${error.message}`);
+      }
+      
+      // Verificar si el dispositivo está autorizado
+      const indiceDispositivo = dispositivosAutorizados.findIndex(d => d.id === dispositivoId);
+      
+      if (indiceDispositivo === -1) {
+        throw new Error('El dispositivo no está autorizado para este documento');
+      }
+      
+      // Eliminar dispositivo
+      dispositivosAutorizados.splice(indiceDispositivo, 1);
+      
+      // Actualizar en base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'UPDATE documentos_protegidos SET dispositivos_autorizados = ? WHERE id = ?',
+          [JSON.stringify(dispositivosAutorizados), documentoId],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Actualizar caché
+      this.dispositivosAutorizados.set(documentoId, dispositivosAutorizados);
+      
+      // Actualizar documento en caché
+      if (this.documentosProtegidos.has(documentoId)) {
+        const docCached = this.documentosProtegidos.get(documentoId);
+        docCached.dispositivos_autorizados = JSON.stringify(dispositivosAutorizados);
+      }
+      
+      // Cerrar sesiones activas de este dispositivo
+      for (const [sesionId, sesion] of this.sesionesAcceso.entries()) {
+        if (sesion.documentoId === documentoId && sesion.dispositivoId === dispositivoId) {
+          this.sesionesAcceso.delete(sesionId);
+        }
+      }
+      
+      logger.info(`Dispositivo ${dispositivoId} revocado para documento ${documentoId}`);
+      
+      return {
+        exito: true,
+        dispositivosAutorizados: dispositivosAutorizados.length,
+        mensaje: 'Autorización de dispositivo revocada correctamente'
+      };
+    } catch (error) {
+      logger.error(`Error al revocar dispositivo: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async eliminarDocumento(documentoId, usuarioId) {
+    try {
+      // Verificar que el documento existe y pertenece al usuario
+      const documento = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM documentos_protegidos WHERE id = ? AND usuario_id = ?',
+          [documentoId, usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Documento no encontrado o no autorizado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Cerrar sesiones activas para este documento
+      for (const [sesionId, sesion] of this.sesionesAcceso.entries()) {
+        if (sesion.documentoId === documentoId) {
+          this.sesionesAcceso.delete(sesionId);
+        }
+      }
+      
+      // Eliminar archivos
+      if (fs.existsSync(documento.ruta_encriptada)) {
+        if (this.configuracion.borradoSeguro) {
+          // Borrado seguro: sobrescribir con datos aleatorios antes de eliminar
+          await this.borradoSeguro(documento.ruta_encriptada);
+        } else {
+          // Borrado normal
+          fs.unlinkSync(documento.ruta_encriptada);
+        }
+      }
+      
+      // Eliminar metadatos de encriptación
+      const rutaMetadatos = `${documento.ruta_encriptada}.meta`;
+      if (fs.existsSync(rutaMetadatos)) {
+        fs.unlinkSync(rutaMetadatos);
+      }
+      
+      // Eliminar metadatos generales
+      const rutaMetadatosGenerales = path.join(
+        this.configuracion.directorioDocumentos,
+        'metadatos',
+        `${documentoId}.json`
+      );
+      if (fs.existsSync(rutaMetadatosGenerales)) {
+        fs.unlinkSync(rutaMetadatosGenerales);
+      }
+      
+      // Eliminar de la base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'DELETE FROM documentos_protegidos WHERE id = ?',
+          [documentoId],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Eliminar de las cachés
+      this.documentosProtegidos.delete(documentoId);
+      this.dispositivosAutorizados.delete(documentoId);
+      
+      logger.info(`Documento ${documentoId} eliminado correctamente`);
+      
+      return {
+        exito: true,
+        mensaje: 'Documento eliminado correctamente'
+      };
+    } catch (error) {
+      logger.error(`Error al eliminar documento: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async borradoSeguro(ruta) {
+    return new Promise((resolve, reject) => {
+      try {
+        // Obtener tamaño del archivo
+        const stats = fs.statSync(ruta);
+        const tamaño = stats.size;
+        
+        // Abrir archivo para sobrescritura
+        const fd = fs.openSync(ruta, 'r+');
+        
+        // Realizar varias pasadas de sobrescritura
+        const pasadas = 3;
+        
+        for (let i = 0; i < pasadas; i++) {
+          // Crear buffer con datos aleatorios
+          const buffer = Buffer.alloc(8192); // 8 KB por vez
+          let posicion = 0;
+          
+          while (posicion < tamaño) {
+            // Llenar buffer con datos aleatorios
+            crypto.randomFillSync(buffer);
+            
+            // Escribir al archivo
+            const bytesEscritos = fs.writeSync(
+              fd,
+              buffer,
+              0,
+              Math.min(buffer.length, tamaño - posicion),
+              posicion
+            );
+            
+            posicion += bytesEscritos;
+          }
+          
+          // Forzar escritura a disco
+          fs.fsyncSync(fd);
+        }
+        
+        // Cerrar archivo
+        fs.closeSync(fd);
+        
+        // Finalmente eliminar el archivo
+        fs.unlinkSync(ruta);
+        
+        resolve();
+      } catch (error) {
+        // Si hay error, intentar eliminación normal
+        try {
+          fs.unlinkSync(ruta);
+          resolve();
+        } catch (e) {
+          reject(error);
+        }
+      }
+    });
+  }
+  
+  obtenerInfoDispositivo() {
+    // Generar ID único para el dispositivo
+    // En un sistema real, esto se guardaría de forma persistente
+    const id = crypto
+      .createHash('sha256')
+      .update(`${os.hostname()}:${os.platform()}:${os.release()}:${this.obtenerMACLocal()}`)
+      .digest('hex');
+    
+    return {
+      id,
+      nombre: os.hostname(),
+      tipo: 'desktop', // desktop, mobile, tablet, other
+      sistema: `${os.platform()} ${os.release()}`,
+      ip: this.obtenerIPLocal(),
+      mac: this.obtenerMACLocal(),
+      fechaRegistro: new Date().toISOString()
+    };
+  }
+  
+  obtenerIdentificadoresRed() {
+    return {
+      ip: this.obtenerIPLocal(),
+      mac: this.obtenerMACLocal(),
+      hostname: os.hostname(),
+      interfacesRed: this.obtenerInterfacesRed()
+    };
+  }
+  
+  obtenerIPLocal() {
+    const interfaces = os.networkInterfaces();
+    
+    // Encontrar primera interfaz no interna con IPv4
+    for (const nombre of Object.keys(interfaces)) {
+      for (const interfaz of interfaces[nombre]) {
+        if (interfaz.family === 'IPv4' && !interfaz.internal) {
+          return interfaz.address;
+        }
+      }
+    }
+    
+    // Si no se encuentra, devolver loopback
+    return '127.0.0.1';
+  }
+  
+  obtenerMACLocal() {
+    const interfaces = os.networkInterfaces();
+    
+    // Encontrar primera interfaz no interna
+    for (const nombre of Object.keys(interfaces)) {
+      for (const interfaz of interfaces[nombre]) {
+        if (!interfaz.internal) {
+          return interfaz.mac || '00:00:00:00:00:00';
+        }
+      }
+    }
+    
+    // Si no se encuentra, devolver dirección vacía
+    return '00:00:00:00:00:00';
+  }
+  
+  obtenerInterfacesRed() {
+    // Recopilar información de todas las interfaces de red
+    const interfaces = os.networkInterfaces();
+    const resultado = {};
+    
+    for (const [nombre, infos] of Object.entries(interfaces)) {
+      resultado[nombre] = infos.map(info => ({
+        familia: info.family,
+        direccion: info.address,
+        mascara: info.netmask,
+        mac: info.mac,
+        interno: info.internal
+      }));
+    }
+    
+    return resultado;
+  }
+  
+  verificarIdentificadoresRed(actual, original) {
+    // Según el nivel de verificación, comprobamos diferentes aspectos
+    
+    // Si la IP ha cambiado completamente
+    if (actual.ip !== original.ip) {
+      return {
+        valido: false,
+        razon: 'Dirección IP ha cambiado'
+      };
+    }
+    
+    // Si la MAC ha cambiado (esto podría indicar un cambio de hardware)
+    if (actual.mac !== original.mac) {
+      return {
+        valido: false,
+        razon: 'Dirección MAC ha cambiado'
+      };
+    }
+    
+    // Si el hostname ha cambiado
+    if (actual.hostname !== original.hostname) {
+      return {
+        valido: false,
+        razon: 'Nombre de host ha cambiado'
+      };
+    }
+    
+    // Verificación más exhaustiva de interfaces (opcional)
+    // Aquí podríamos comparar todas las interfaces de red
+    
+    return {
+      valido: true
+    };
+  }
+  
+  generarIdentificadorIMV(id, mac, ip) {
+    // Generar Identificador Múltiple de Verificación (IMV)
+    // Este identificador combina varios factores para identificar unívocamente un dispositivo y su red
+    
+    // En un sistema real, aquí se podría añadir más información
+    // como geolocalización, fingerprint del navegador, etc.
+    
+    const elementos = [
+      id,
+      mac || '00:00:00:00:00:00',
+      ip || '127.0.0.1',
+      process.env.IMV_SECRET || 'blofy_defender_imv_secret',
+      new Date().toISOString().split('T')[0] // Fecha actual (sin hora para estabilidad)
+    ];
+    
+    // Generar hash con todos los elementos
+    const hash = crypto
+      .createHash('sha256')
+      .update(elementos.join(':'))
+      .digest('hex');
+    
+    // Devolver IMV formateado
+    return `IMV-${hash.substring(0, 16)}`;
+  }
+  
+  async limpiarArchivosTemporales() {
+    try {
+      const directorioTemporal = path.join(
+        this.configuracion.directorioDocumentos,
+        'temporal'
+      );
+      
+      if (!fs.existsSync(directorioTemporal)) {
+        return;
+      }
+      
+      // Obtener archivos temporales
+      const archivos = fs.readdirSync(directorioTemporal);
+      
+      // Tiempo límite (24 horas)
+      const tiempoLimite = Date.now() - (24 * 60 * 60 * 1000);
+      
+      // Eliminar archivos antiguos
+      let eliminados = 0;
+      
+      for (const archivo of archivos) {
+        const rutaArchivo = path.join(directorioTemporal, archivo);
+        
+        try {
+          const stats = fs.statSync(rutaArchivo);
+          
+          // Si el archivo es más antiguo que el límite, eliminarlo
+          if (stats.mtimeMs < tiempoLimite) {
+            if (this.configuracion.borradoSeguro) {
+              await this.borradoSeguro(rutaArchivo);
+            } else {
+              fs.unlinkSync(rutaArchivo);
+            }
+            
+            eliminados++;
+          }
+        } catch (error) {
+          logger.error(`Error al procesar archivo temporal ${archivo}: ${error.message}`);
+        }
+      }
+      
+      if (eliminados > 0) {
+        logger.info(`Limpieza de archivos temporales: ${eliminados} archivos eliminados`);
+      }
+    } catch (error) {
+      logger.error(`Error al limpiar archivos temporales: ${error.message}`);
+    }
+  }
+  
+  configurar(opciones) {
+    // Actualizar configuración
+    for (const [clave, valor] of Object.entries(opciones)) {
+      if (clave in this.configuracion) {
+        this.configuracion[clave] = valor;
+      }
+    }
+    
+    // Si cambió el intervalo de verificación, reiniciar el timer
+    if ('verificacionContinua' in opciones || 'intervaloVerificacion' in opciones) {
+      if (this.configuracion.verificacionContinua) {
+        this.iniciarVerificacionPeriodica();
+      } else if (this.verificacionTimer) {
+        clearInterval(this.verificacionTimer);
+        this.verificacionTimer = null;
+      }
+    }
+    
+    // Si cambió el directorio, asegurarse de que exista
+    if ('directorioDocumentos' in opciones) {
+      if (!fs.existsSync(this.configuracion.directorioDocumentos)) {
+        fs.mkdirSync(this.configuracion.directorioDocumentos, { recursive: true });
+      }
+      
+      // Crear subdirectorios
+      const subdirectorios = ['encriptados', 'metadatos', 'temporal'];
+      for (const subdirectorio of subdirectorios) {
+        const ruta = path.join(this.configuracion.directorioDocumentos, subdirectorio);
+        if (!fs.existsSync(ruta)) {
+          fs.mkdirSync(ruta, { recursive: true });
+        }
+      }
+    }
+    
+    logger.info('Configuración de protección de documentos actualizada');
+    return this.configuracion;
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      documentosProtegidos: this.documentosProtegidos.size,
+      sesionesActivas: this.sesionesAcceso.size,
+      configuracion: {
+        nivelEncriptacionDefecto: this.configuracion.nivelEncriptacionDefecto,
+        verificacionContinua: this.configuracion.verificacionContinua,
+        intervaloVerificacion: this.configuracion.intervaloVerificacion,
+        tamanoMaximoMB: this.configuracion.tamanoMaximoMB
+      }
+    };
+  }
+  
+  async detener() {
+    // Detener verificación periódica
+    if (this.verificacionTimer) {
+      clearInterval(this.verificacionTimer);
+      this.verificacionTimer = null;
+    }
+    
+    // Limpiar cachés
+    this.documentosProtegidos.clear();
+    this.dispositivosAutorizados.clear();
+    this.sesionesAcceso.clear();
+    
+    // Limpiar archivos temporales
+    await this.limpiarArchivosTemporales();
+    
+    this.activo = false;
+    logger.info(`${this.nombre} detenido`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = ProteccionDeDocumentos;

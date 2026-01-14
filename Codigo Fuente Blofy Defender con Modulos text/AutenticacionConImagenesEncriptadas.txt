@@ -1,0 +1,477 @@
+// ========================================================
+// MÓDULO: AUTENTICACIÓN CON IMÁGENES ENCRIPTADAS
+// ========================================================
+
+class AutenticacionImagenes {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Sistema de Autenticación con Imágenes';
+    this.activo = false;
+    this.configuracion = {
+      numTotalImagenes: 12,
+      numImagenesClave: 4,
+      tiempoMaximoSeleccion: 60, // segundos
+      permitirIntentosInfinitos: false,
+      maxIntentos: 3,
+      complejidadImagenes: 'media', // baja, media, alta
+      rotarImagenesRegularmente: true,
+      periodoDiasRotacion: 30
+    };
+    this.imagenesPredeterminadas = [];
+    this.sesionesActivas = new Map();
+  }
+  
+  async inicializar() {
+    // Cargar imágenes predeterminadas
+    await this.cargarImagenesPredeterminadas();
+    
+    // Activar el sistema
+    this.activo = true;
+    logger.info(`${this.nombre} inicializado`);
+    
+    return true;
+  }
+  
+  async cargarImagenesPredeterminadas() {
+    // En un sistema real, cargaríamos imágenes desde archivos
+    // Para esta simulación, usaremos nombres descriptivos
+    this.imagenesPredeterminadas = [
+      { id: 'img-001', nombre: 'Montaña', categoria: 'naturaleza', datos: 'img_montaña_datos' },
+      { id: 'img-002', nombre: 'Playa', categoria: 'naturaleza', datos: 'img_playa_datos' },
+      { id: 'img-003', nombre: 'Bosque', categoria: 'naturaleza', datos: 'img_bosque_datos' },
+      { id: 'img-004', nombre: 'Desierto', categoria: 'naturaleza', datos: 'img_desierto_datos' },
+      { id: 'img-005', nombre: 'Automóvil', categoria: 'transporte', datos: 'img_auto_datos' },
+      { id: 'img-006', nombre: 'Bicicleta', categoria: 'transporte', datos: 'img_bicicleta_datos' },
+      { id: 'img-007', nombre: 'Avión', categoria: 'transporte', datos: 'img_avion_datos' },
+      { id: 'img-008', nombre: 'Barco', categoria: 'transporte', datos: 'img_barco_datos' },
+      { id: 'img-009', nombre: 'Perro', categoria: 'animales', datos: 'img_perro_datos' },
+      { id: 'img-010', nombre: 'Gato', categoria: 'animales', datos: 'img_gato_datos' },
+      { id: 'img-011', nombre: 'Elefante', categoria: 'animales', datos: 'img_elefante_datos' },
+      { id: 'img-012', nombre: 'Águila', categoria: 'animales', datos: 'img_aguila_datos' },
+      { id: 'img-013', nombre: 'Manzana', categoria: 'comida', datos: 'img_manzana_datos' },
+      { id: 'img-014', nombre: 'Pizza', categoria: 'comida', datos: 'img_pizza_datos' },
+      { id: 'img-015', nombre: 'Helado', categoria: 'comida', datos: 'img_helado_datos' },
+      { id: 'img-016', nombre: 'Hamburguesa', categoria: 'comida', datos: 'img_hamburguesa_datos' }
+    ];
+    
+    logger.info(`${this.imagenesPredeterminadas.length} imágenes predeterminadas cargadas`);
+  }
+  
+  async obtenerImagenesUsuario(usuarioId) {
+    // Consultar la base de datos para obtener las imágenes asociadas al usuario
+    return new Promise((resolve, reject) => {
+      this.sistema.db.all(
+        'SELECT * FROM imagenes_autenticacion WHERE usuario_id = ?',
+        [usuarioId],
+        (err, rows) => {
+          if (err) {
+            logger.error(`Error al obtener imágenes de usuario: ${err.message}`);
+            reject(err);
+            return;
+          }
+          
+          resolve(rows);
+        }
+      );
+    });
+  }
+  
+  async configurarImagenesUsuario(usuarioId, imagenesSeleccionadas, posiciones) {
+    // Verificar si el usuario ya tiene imágenes configuradas
+    try {
+      const imagenesExistentes = await this.obtenerImagenesUsuario(usuarioId);
+      
+      // Si tiene imágenes, eliminarlas primero
+      if (imagenesExistentes.length > 0) {
+        await new Promise((resolve, reject) => {
+          this.sistema.db.run(
+            'DELETE FROM imagenes_autenticacion WHERE usuario_id = ?',
+            [usuarioId],
+            function(err) {
+              if (err) {
+                reject(err);
+              } else {
+                resolve();
+              }
+            }
+          );
+        });
+      }
+      
+      // Guardar las nuevas imágenes
+      const stmt = this.sistema.db.prepare(`
+        INSERT INTO imagenes_autenticacion
+        (id, usuario_id, imagen_data, posicion, activa, fecha_creacion)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      
+      for (let i = 0; i < imagenesSeleccionadas.length; i++) {
+        const imagenId = imagenesSeleccionadas[i];
+        const posicion = posiciones[i];
+        const imagen = this.imagenesPredeterminadas.find(img => img.id === imagenId);
+        
+        if (!imagen) {
+          continue;
+        }
+        
+        await new Promise((resolve, reject) => {
+          stmt.run(
+            uuid.v4(),
+            usuarioId,
+            imagen.datos, // En un sistema real, aquí iría la imagen real encriptada
+            posicion,
+            1, // activa
+            new Date().toISOString(),
+            function(err) {
+              if (err) {
+                reject(err);
+              } else {
+                resolve();
+              }
+            }
+          );
+        });
+      }
+      
+      stmt.finalize();
+      
+      logger.info(`Imágenes configuradas para usuario ${usuarioId}`);
+      return true;
+    } catch (error) {
+      logger.error(`Error al configurar imágenes de usuario: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async iniciarAutenticacionConImagenes(usuario, passwordHash) {
+    if (!this.activo) {
+      throw new Error('El sistema de autenticación con imágenes no está activo');
+    }
+    
+    // Obtener el ID de usuario a partir del nombre de usuario
+    try {
+      const usuarioData = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT id FROM usuarios WHERE usuario = ?',
+          [usuario],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Usuario no encontrado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Generar un conjunto de imágenes para la autenticación
+      const imagenesUsuario = await this.obtenerImagenesUsuario(usuarioData.id);
+      
+      if (imagenesUsuario.length === 0) {
+        throw new Error('El usuario no tiene imágenes configuradas para autenticación');
+      }
+      
+      // Seleccionar imágenes aleatorias del pool de imágenes predeterminadas
+      const imagenesRandom = this.seleccionarImagenesAleatorias(
+        this.configuracion.numTotalImagenes - imagenesUsuario.length
+      );
+      
+      // Mezclar las imágenes del usuario con las aleatorias
+      const todasLasImagenes = [
+        ...imagenesUsuario.map(img => ({
+          id: img.id,
+          esImagenClave: true,
+          posicionCorrecta: img.posicion,
+          datos: img.imagen_data
+        })),
+        ...imagenesRandom.map(img => ({
+          id: img.id,
+          esImagenClave: false,
+          posicionCorrecta: null,
+          datos: img.datos
+        }))
+      ];
+      
+      // Mezclar aleatoriamente las imágenes
+      for (let i = todasLasImagenes.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [todasLasImagenes[i], todasLasImagenes[j]] = [todasLasImagenes[j], todasLasImagenes[i]];
+      }
+      
+      // Crear una sesión para esta autenticación
+      const sesionId = uuid.v4();
+      const sesion = {
+        id: sesionId,
+        usuario,
+        usuarioId: usuarioData.id,
+        passwordHash,
+        imagenes: todasLasImagenes,
+        intentos: 0,
+        fechaInicio: new Date().toISOString(),
+        fechaExpiracion: new Date(Date.now() + this.configuracion.tiempoMaximoSeleccion * 1000).toISOString()
+      };
+      
+      // Guardar la sesión
+      this.sesionesActivas.set(sesionId, sesion);
+      
+      // Preparar respuesta para el cliente (sin incluir información sensible)
+      const respuesta = {
+        sesionId,
+        imagenes: todasLasImagenes.map(img => ({
+          id: img.id,
+          datos: img.datos // En una implementación real, aquí enviaríamos la imagen real
+        })),
+        numImagenesClave: this.configuracion.numImagenesClave,
+        tiempoMaximo: this.configuracion.tiempoMaximoSeleccion
+      };
+      
+      return respuesta;
+    } catch (error) {
+      logger.error(`Error al iniciar autenticación con imágenes: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  seleccionarImagenesAleatorias(cantidad) {
+    // Hacer una copia para no modificar el original
+    const imagenes = [...this.imagenesPredeterminadas];
+    
+    // Mezclar aleatoriamente
+    for (let i = imagenes.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [imagenes[i], imagenes[j]] = [imagenes[j], imagenes[i]];
+    }
+    
+    // Tomar la cantidad solicitada
+    return imagenes.slice(0, cantidad);
+  }
+  
+  async verificarSeleccionImagenes(sesionId, seleccionUsuario) {
+    if (!this.activo) {
+      throw new Error('El sistema de autenticación con imágenes no está activo');
+    }
+    
+    // Verificar que exista la sesión
+    if (!this.sesionesActivas.has(sesionId)) {
+      throw new Error('Sesión de autenticación no encontrada o expirada');
+    }
+    
+    const sesion = this.sesionesActivas.get(sesionId);
+    
+    // Verificar si la sesión ha expirado
+    if (new Date() > new Date(sesion.fechaExpiracion)) {
+      this.sesionesActivas.delete(sesionId);
+      throw new Error('La sesión de autenticación ha expirado');
+    }
+    
+    // Verificar si se agotaron los intentos
+    if (!this.configuracion.permitirIntentosInfinitos && 
+        sesion.intentos >= this.configuracion.maxIntentos) {
+      this.sesionesActivas.delete(sesionId);
+      throw new Error('Se han agotado los intentos de autenticación');
+    }
+    
+    // Incrementar contador de intentos
+    sesion.intentos++;
+    
+    // Verificar selección de imágenes
+    const imagenesClaveSeleccionadas = seleccionUsuario.filter(sel => {
+      const imagen = sesion.imagenes.find(img => img.id === sel.id);
+      return imagen && imagen.esImagenClave;
+    });
+    
+    // Verificar posiciones correctas
+    const posicionesCorrectas = imagenesClaveSeleccionadas.every(sel => {
+      const imagen = sesion.imagenes.find(img => img.id === sel.id);
+      return imagen.posicionCorrecta === sel.posicion;
+    });
+    
+    // Verificar número correcto de imágenes seleccionadas
+    const numeroImagenesCorrecto = imagenesClaveSeleccionadas.length === this.configuracion.numImagenesClave;
+    
+    // Resultado de la autenticación
+    const autenticacionExitosa = posicionesCorrectas && numeroImagenesCorrecto;
+    
+    if (autenticacionExitosa) {
+      // Limpiar la sesión
+      this.sesionesActivas.delete(sesionId);
+      
+      // Notificar autenticación exitosa
+      this.sistema.eventBus.publicar('autenticacion:exitosa', {
+        usuario: sesion.usuario,
+        metodo: 'imagenes',
+        timestamp: new Date().toISOString(),
+        modulo: 'autenticacion_imagenes'
+      });
+      
+      logger.info(`Autenticación con imágenes exitosa para usuario ${sesion.usuario}`);
+      
+      return {
+        exito: true,
+        mensaje: 'Autenticación con imágenes exitosa',
+        usuario: sesion.usuario,
+        passwordHash: sesion.passwordHash
+      };
+    } else {
+      // Notificar intento fallido
+      this.sistema.eventBus.publicar('autenticacion:fallida', {
+        usuario: sesion.usuario,
+        metodo: 'imagenes',
+        intentos: sesion.intentos,
+        timestamp: new Date().toISOString(),
+        modulo: 'autenticacion_imagenes'
+      });
+      
+      logger.warn(`Intento fallido de autenticación con imágenes para usuario ${sesion.usuario} (intento ${sesion.intentos})`);
+      
+      // Si se agotan los intentos, limpiar la sesión
+      if (!this.configuracion.permitirIntentosInfinitos && 
+          sesion.intentos >= this.configuracion.maxIntentos) {
+        this.sesionesActivas.delete(sesionId);
+      }
+      
+      return {
+        exito: false,
+        mensaje: 'Selección incorrecta de imágenes',
+        intentosRestantes: this.configuracion.permitirIntentosInfinitos ? null : 
+                          this.configuracion.maxIntentos - sesion.intentos
+      };
+    }
+  }
+  
+  async generarImagenesDemo() {
+    // Generar un conjunto de imágenes de demostración
+    // Esto es útil para que el usuario pruebe el sistema antes de configurarlo
+    
+    // Seleccionar imágenes aleatorias
+    const imagenes = this.seleccionarImagenesAleatorias(this.configuracion.numTotalImagenes);
+    
+    // Seleccionar algunas como imágenes clave
+    const imagenesClaveIndices = [];
+    while (imagenesClaveIndices.length < this.configuracion.numImagenesClave) {
+      const indice = Math.floor(Math.random() * imagenes.length);
+      if (!imagenesClaveIndices.includes(indice)) {
+        imagenesClaveIndices.push(indice);
+      }
+    }
+    
+    // Asignar posiciones a las imágenes clave
+    const imagenesFormateadas = imagenes.map((img, indice) => {
+      const esImagenClave = imagenesClaveIndices.includes(indice);
+      return {
+        id: img.id,
+        nombre: img.nombre,
+        datos: img.datos,
+        esImagenClave,
+        posicion: esImagenClave ? imagenesClaveIndices.indexOf(indice) : null
+      };
+    });
+    
+    return {
+      imagenes: imagenesFormateadas,
+      numImagenesClave: this.configuracion.numImagenesClave,
+      instrucciones: 'Seleccione las imágenes clave en el orden correcto para completar la autenticación'
+    };
+  }
+  
+  limpiarSesionesExpiradas() {
+    const ahora = new Date();
+    let contador = 0;
+    
+    for (const [sesionId, sesion] of this.sesionesActivas.entries()) {
+      if (ahora > new Date(sesion.fechaExpiracion)) {
+        this.sesionesActivas.delete(sesionId);
+        contador++;
+      }
+    }
+    
+    if (contador > 0) {
+      logger.info(`Se han limpiado ${contador} sesiones de autenticación con imágenes expiradas`);
+    }
+  }
+  
+  configurar(opciones) {
+    // Actualizar configuración
+    if ('numTotalImagenes' in opciones) {
+      if (opciones.numTotalImagenes >= 9 && opciones.numTotalImagenes <= 16) {
+        this.configuracion.numTotalImagenes = opciones.numTotalImagenes;
+      } else {
+        logger.error('El número total de imágenes debe estar entre 9 y 16');
+      }
+    }
+    
+    if ('numImagenesClave' in opciones) {
+      if (opciones.numImagenesClave >= 3 && opciones.numImagenesClave <= 6) {
+        this.configuracion.numImagenesClave = opciones.numImagenesClave;
+      } else {
+        logger.error('El número de imágenes clave debe estar entre 3 y 6');
+      }
+    }
+    
+    if ('tiempoMaximoSeleccion' in opciones) {
+      if (opciones.tiempoMaximoSeleccion >= 30) {
+        this.configuracion.tiempoMaximoSeleccion = opciones.tiempoMaximoSeleccion;
+      } else {
+        logger.error('El tiempo máximo de selección debe ser de al menos 30 segundos');
+      }
+    }
+    
+    if ('permitirIntentosInfinitos' in opciones) {
+      this.configuracion.permitirIntentosInfinitos = opciones.permitirIntentosInfinitos;
+    }
+    
+    if ('maxIntentos' in opciones) {
+      if (opciones.maxIntentos >= 1) {
+        this.configuracion.maxIntentos = opciones.maxIntentos;
+      } else {
+        logger.error('El número máximo de intentos debe ser al menos 1');
+      }
+    }
+    
+    if ('complejidadImagenes' in opciones) {
+      const complejidadesValidas = ['baja', 'media', 'alta'];
+      if (complejidadesValidas.includes(opciones.complejidadImagenes)) {
+        this.configuracion.complejidadImagenes = opciones.complejidadImagenes;
+      } else {
+        logger.error(`Complejidad de imágenes no válida: ${opciones.complejidadImagenes}`);
+      }
+    }
+    
+    if ('rotarImagenesRegularmente' in opciones) {
+      this.configuracion.rotarImagenesRegularmente = opciones.rotarImagenesRegularmente;
+    }
+    
+    if ('periodoDiasRotacion' in opciones) {
+      if (opciones.periodoDiasRotacion >= 7) {
+        this.configuracion.periodoDiasRotacion = opciones.periodoDiasRotacion;
+      } else {
+        logger.error('El período de rotación debe ser de al menos 7 días');
+      }
+    }
+    
+    logger.info('Configuración de autenticación con imágenes actualizada');
+    return true;
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      sesionesActivas: this.sesionesActivas.size,
+      configuracion: this.configuracion,
+      imagenesPredeterminadas: this.imagenesPredeterminadas.length
+    };
+  }
+  
+  async detener() {
+    // Limpiar sesiones activas
+    this.sesionesActivas.clear();
+    
+    this.activo = false;
+    logger.info(`${this.nombre} detenido`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = AutenticacionConImagenesEncriptadas;

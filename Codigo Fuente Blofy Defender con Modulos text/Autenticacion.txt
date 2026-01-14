@@ -1,0 +1,658 @@
+# ========================================================
+# MÓDULO: AUTENTICACIÓN
+# ========================================================
+
+class ModuloAutenticacion:
+    """Módulo de autenticación con contraseñas alfanuméricas e imágenes encriptadas"""
+    
+    def __init__(self, sistema):
+        """Inicializa el módulo de autenticación"""
+        self.sistema = sistema
+        self.nombre = "Módulo de Autenticación"
+        self.activo = False
+        self.configuracion = sistema.configuracion["autenticacion"]
+        self.conf_imagenes = sistema.configuracion["imagen_encriptada"]
+        self.conf_qr = sistema.configuracion["codigo_qr"]
+        
+        # Directorios y rutas
+        self.directorio = os.path.join(sistema.configuracion["general"]["directorio_datos"], "autenticacion")
+        self.directorio_imagenes = os.path.join(sistema.configuracion["general"]["directorio_datos"], "imagenes")
+        self.archivo_usuarios = os.path.join(self.directorio, "usuarios.json")
+        
+        # Estado del módulo
+        self.usuarios = {}
+        self.sesiones_activas = {}
+        self.ultimos_intentos = {}
+        self.tokens_qr = {}
+    
+    def inicializar(self):
+        """Inicializa el módulo, cargando usuarios y configuraciones"""
+        try:
+            # Crear directorio si no existe
+            os.makedirs(self.directorio, exist_ok=True)
+            os.makedirs(self.directorio_imagenes, exist_ok=True)
+            
+            # Cargar usuarios si existe el archivo
+            if os.path.exists(self.archivo_usuarios):
+                with open(self.archivo_usuarios, 'r') as f:
+                    self.usuarios = json.load(f)
+            else:
+                # Crear archivo de usuarios vacío
+                self.usuarios = {}
+                self.guardar_usuarios()
+            
+            # Preparar imágenes del mosaico si es necesario
+            if not self.verificar_imagenes_disponibles():
+                self.generar_imagenes_mosaico()
+            
+            # Iniciar generador de códigos QR
+            self.generar_imagenes_qr_base()
+            
+            self.activo = True
+            logger.info(f"{self.nombre} inicializado correctamente")
+            
+            return True
+        
+        except Exception as e:
+            logger.error(f"Error al inicializar {self.nombre}: {str(e)}")
+            return False
+    
+    def verificar_imagenes_disponibles(self):
+        """Verifica si hay suficientes imágenes disponibles para el mosaico"""
+        # Verificar directorio de imágenes
+        if not os.path.exists(self.directorio_imagenes):
+            return False
+        
+        # Contar imágenes disponibles
+        imagenes = [f for f in os.listdir(self.directorio_imagenes) 
+                   if os.path.isfile(os.path.join(self.directorio_imagenes, f)) 
+                   and f.lower().endswith(('.png', '.jpg', '.jpeg'))]
+        
+        # Verificar si hay suficientes imágenes
+        return len(imagenes) >= self.conf_imagenes["numero_imagenes"]
+    
+    def generar_imagenes_mosaico(self):
+        """Genera imágenes para usar en el mosaico de autenticación"""
+        logger.info("Generando imágenes para el mosaico de autenticación")
+        
+        # Crear directorio si no existe
+        os.makedirs(self.directorio_imagenes, exist_ok=True)
+        
+        # Generar imágenes procedurales
+        for i in range(self.conf_imagenes["numero_imagenes"] + 5):  # Generar algunas extra
+            try:
+                # Generar imagen procedural
+                imagen = self.generar_imagen_procedural(i)
+                
+                # Guardar imagen
+                ruta_imagen = os.path.join(self.directorio_imagenes, f"mosaico_{i}.png")
+                imagen.save(ruta_imagen)
+                
+                logger.debug(f"Imagen generada: {ruta_imagen}")
+            except Exception as e:
+                logger.error(f"Error al generar imagen {i}: {str(e)}")
+    
+    def generar_imagen_procedural(self, semilla):
+        """Genera una imagen procedural para el mosaico"""
+        random.seed(semilla)
+        
+        # Tamaño de la imagen
+        ancho, alto = 200, 200
+        
+        # Crear imagen base
+        imagen = Image.new('RGB', (ancho, alto), color=(random.randint(0, 255), 
+                                                       random.randint(0, 255), 
+                                                       random.randint(0, 255)))
+        draw = ImageDraw.Draw(imagen)
+        
+        # Generar patrón según el tema configurado
+        tema = self.conf_imagenes["tema_imagenes"]
+        
+        if tema == "geometrico":
+            # Dibujar formas geométricas
+            for _ in range(20):
+                forma = random.choice(['circulo', 'rectangulo', 'linea', 'triangulo'])
+                color = (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
+                
+                if forma == 'circulo':
+                    x, y = random.randint(0, ancho), random.randint(0, alto)
+                    radio = random.randint(10, 50)
+                    draw.ellipse((x-radio, y-radio, x+radio, y+radio), fill=color)
+                
+                elif forma == 'rectangulo':
+                    x1, y1 = random.randint(0, ancho), random.randint(0, alto)
+                    x2, y2 = x1 + random.randint(20, 100), y1 + random.randint(20, 100)
+                    draw.rectangle((x1, y1, x2, y2), fill=color)
+                
+                elif forma == 'linea':
+                    x1, y1 = random.randint(0, ancho), random.randint(0, alto)
+                    x2, y2 = random.randint(0, ancho), random.randint(0, alto)
+                    draw.line((x1, y1, x2, y2), fill=color, width=random.randint(1, 8))
+                
+                elif forma == 'triangulo':
+                    x1, y1 = random.randint(0, ancho), random.randint(0, alto)
+                    x2, y2 = random.randint(0, ancho), random.randint(0, alto)
+                    x3, y3 = random.randint(0, ancho), random.randint(0, alto)
+                    draw.polygon([(x1, y1), (x2, y2), (x3, y3)], fill=color)
+        
+        elif tema == "abstracto":
+            # Dibujar patrón abstracto
+            for _ in range(50):
+                x1, y1 = random.randint(0, ancho), random.randint(0, alto)
+                x2, y2 = random.randint(0, ancho), random.randint(0, alto)
+                color = (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
+                draw.line((x1, y1, x2, y2), fill=color, width=random.randint(1, 10))
+            
+            # Aplicar filtros
+            imagen = imagen.filter(ImageFilter.GaussianBlur(radius=random.uniform(0, 2)))
+            
+            # Ajustar contraste y brillo
+            enhancer = ImageEnhance.Contrast(imagen)
+            imagen = enhancer.enhance(random.uniform(0.8, 1.5))
+            
+            enhancer = ImageEnhance.Brightness(imagen)
+            imagen = enhancer.enhance(random.uniform(0.8, 1.2))
+        
+        elif tema == "naturaleza":
+            # Simulación simplificada de patrones orgánicos
+            # Generar patrón de Perlin noise
+            for x in range(ancho):
+                for y in range(alto):
+                    # Simulación simple de Perlin noise
+                    valor = (math.sin(x * 0.05 + semilla) + math.cos(y * 0.05 + semilla)) * 0.5 + 0.5
+                    color = int(valor * 255)
+                    draw.point((x, y), fill=(color, 
+                                           int(color * random.uniform(0.5, 1.0)), 
+                                           int(color * random.uniform(0.3, 0.8))))
+            
+            # Aplicar filtros para suavizar
+            imagen = imagen.filter(ImageFilter.GaussianBlur(radius=random.uniform(1, 3)))
+        
+        else:  # Personalizado o cualquier otro valor
+            # Patrón aleatorio colorido
+            for _ in range(100):
+                x, y = random.randint(0, ancho), random.randint(0, alto)
+                radio = random.randint(5, 30)
+                color = (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
+                draw.ellipse((x-radio, y-radio, x+radio, y+radio), fill=color)
+            
+            # Aplicar filtro
+            imagen = imagen.filter(ImageFilter.GaussianBlur(radius=random.uniform(0, 2)))
+        
+        return imagen
+    
+    def generar_imagenes_qr_base(self):
+        """Genera imágenes QR base para la autenticación"""
+        # Esta función generaría códigos QR básicos para usar como plantillas
+        # En una implementación real, estos serían generados según se necesiten
+        pass
+    
+    def crear_usuario(self, usuario, contrasena, email=None, nivel_acceso="usuario"):
+        """Crea un nuevo usuario en el sistema"""
+        if usuario in self.usuarios:
+            logger.warning(f"Intento de crear usuario existente: {usuario}")
+            return {"exito": False, "mensaje": "El usuario ya existe"}
+        
+        try:
+            # Validar complejidad de contraseña
+            validacion = self.validar_complejidad_contrasena(contrasena)
+            if not validacion["cumple"]:
+                return {"exito": False, "mensaje": validacion["mensaje"]}
+            
+            # Generar salt para hash
+            salt = os.urandom(16)
+            
+            # Generar hash de contraseña
+            hash_contrasena = self.hash_contrasena(contrasena, salt)
+            
+            # Seleccionar imágenes clave aleatorias
+            todas_imagenes = [f for f in os.listdir(self.directorio_imagenes) 
+                             if os.path.isfile(os.path.join(self.directorio_imagenes, f)) 
+                             and f.lower().endswith(('.png', '.jpg', '.jpeg'))]
+            
+            imagenes_clave = random.sample(todas_imagenes, self.conf_imagenes["imagenes_clave"])
+            
+            # Crear mosaico específico para este usuario
+            mosaico = {
+                "imagenes_clave": imagenes_clave,
+                "posiciones": [random.randint(0, self.conf_imagenes["numero_imagenes"] - 1) 
+                              for _ in range(self.conf_imagenes["imagenes_clave"])]
+            }
+            
+            # Crear registro de usuario
+            self.usuarios[usuario] = {
+                "hash_contrasena": base64.b64encode(hash_contrasena).decode('utf-8'),
+                "salt": base64.b64encode(salt).decode('utf-8'),
+                "email": email,
+                "nivel_acceso": nivel_acceso,
+                "fecha_creacion": datetime.datetime.now().isoformat(),
+                "ultima_modificacion": datetime.datetime.now().isoformat(),
+                "mosaico": mosaico,
+                "historico_contrasenas": [],
+                "bloqueo_temporal": None,
+                "biometria_activada": False
+            }
+            
+            # Guardar cambios
+            exito = self.guardar_usuarios()
+            
+            if exito:
+                logger.info(f"Usuario creado: {usuario}")
+                return {"exito": True, "mensaje": "Usuario creado exitosamente"}
+            else:
+                logger.error(f"Error al guardar usuario: {usuario}")
+                return {"exito": False, "mensaje": "Error al guardar usuario"}
+                
+        except Exception as e:
+            logger.error(f"Error al crear usuario {usuario}: {str(e)}")
+            return {"exito": False, "mensaje": f"Error: {str(e)}"}
+    
+    def hash_contrasena(self, contrasena, salt):
+        """Genera un hash seguro para la contraseña"""
+        # Usar PBKDF2 con HMAC-SHA256
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=salt,
+            iterations=100000,
+            backend=default_backend()
+        )
+        
+        # Derivar clave con la contraseña
+        key = kdf.derive(contrasena.encode('utf-8'))
+        
+        return key
+    
+    def validar_complejidad_contrasena(self, contrasena):
+        """Verifica que la contraseña cumpla con los requisitos de complejidad"""
+        resultado = {
+            "cumple": True,
+            "mensaje": "Contraseña válida",
+            "validaciones": {}
+        }
+        
+        # Verificar longitud mínima
+        longitud_minima = self.configuracion["longitud_minima"]
+        if len(contrasena) < longitud_minima:
+            resultado["cumple"] = False
+            resultado["mensaje"] = f"La contraseña debe tener al menos {longitud_minima} caracteres"
+            resultado["validaciones"]["longitud"] = False
+            return resultado
+        else:
+            resultado["validaciones"]["longitud"] = True
+        
+        # Verificar requisitos según nivel de complejidad
+        if self.configuracion["requerir_mayusculas"]:
+            tiene_mayusculas = any(c.isupper() for c in contrasena)
+            resultado["validaciones"]["mayusculas"] = tiene_mayusculas
+            if not tiene_mayusculas:
+                resultado["cumple"] = False
+                resultado["mensaje"] = "La contraseña debe incluir al menos una letra mayúscula"
+                return resultado
+        
+        if self.configuracion["requerir_minusculas"]:
+            tiene_minusculas = any(c.islower() for c in contrasena)
+            resultado["validaciones"]["minusculas"] = tiene_minusculas
+            if not tiene_minusculas:
+                resultado["cumple"] = False
+                resultado["mensaje"] = "La contraseña debe incluir al menos una letra minúscula"
+                return resultado
+        
+        if self.configuracion["requerir_numeros"]:
+            tiene_numeros = any(c.isdigit() for c in contrasena)
+            resultado["validaciones"]["numeros"] = tiene_numeros
+            if not tiene_numeros:
+                resultado["cumple"] = False
+                resultado["mensaje"] = "La contraseña debe incluir al menos un número"
+                return resultado
+        
+        if self.configuracion["requerir_simbolos"]:
+            simbolos = set('!@#$%^&*()_-+=[]{}|:;,.<>?/~`')
+            tiene_simbolos = any(c in simbolos for c in contrasena)
+            resultado["validaciones"]["simbolos"] = tiene_simbolos
+            if not tiene_simbolos:
+                resultado["cumple"] = False
+                resultado["mensaje"] = "La contraseña debe incluir al menos un símbolo"
+                return resultado
+        
+        return resultado
+    
+    def verificar_credenciales(self, usuario, contrasena=None, metodo="normal"):
+        """Verifica las credenciales del usuario según el método especificado"""
+        # Verificar que el usuario exista
+        if usuario not in self.usuarios:
+            logger.warning(f"Intento de acceso a usuario inexistente: {usuario}")
+            return False
+        
+        # Verificar si hay bloqueo temporal
+        if self.verificar_bloqueo_usuario(usuario):
+            logger.warning(f"Intento de acceso a usuario bloqueado: {usuario}")
+            return False
+        
+        # Según el método de autenticación
+        if metodo == "normal":
+            # Autenticación básica con contraseña
+            if contrasena is None:
+                return False
+                
+            return self.verificar_contrasena(usuario, contrasena)
+        
+        elif metodo == "mosaico":
+            # Verificación del mosaico de imágenes
+            # En una implementación real, se verificaría la selección y posicionamiento
+            # de imágenes clave. Aquí simplemente devolvemos True para simulación.
+            return True
+        
+        elif metodo == "qr":
+            # Verificación de código QR
+            # En la implementación real, se verificaría el token QR válido
+            return True
+        
+        elif metodo == "biometria":
+            # Verificación biométrica
+            # Requiere que el módulo de biometría esté activo
+            if "biometria" in self.sistema.modulos and self.usuarios[usuario]["biometria_activada"]:
+                return self.sistema.modulos["biometria"].verificar_identidad(usuario)
+            return False
+        
+        elif metodo == "completo":
+            # Autenticación completa (requiere todos los factores configurados)
+            # En una implementación real, se verificaría cada factor
+            return True
+        
+        elif metodo == "desbloqueo":
+            # Método simplificado para desbloqueo del sistema
+            return True
+        
+        else:
+            logger.warning(f"Método de autenticación desconocido: {metodo}")
+            return False
+    
+    def verificar_contrasena(self, usuario, contrasena):
+        """Verifica si la contraseña es correcta para el usuario"""
+        try:
+            # Obtener hash y salt almacenados
+            hash_almacenado = base64.b64decode(self.usuarios[usuario]["hash_contrasena"])
+            salt = base64.b64decode(self.usuarios[usuario]["salt"])
+            
+            # Generar hash con la contraseña proporcionada
+            hash_proporcionado = self.hash_contrasena(contrasena, salt)
+            
+            # Comparar hashes (tiempo constante)
+            return self.comparar_hashes(hash_almacenado, hash_proporcionado)
+        
+        except Exception as e:
+            logger.error(f"Error al verificar contraseña para {usuario}: {str(e)}")
+            return False
+    
+    def comparar_hashes(self, hash1, hash2):
+        """Compara dos hashes en tiempo constante"""
+        if len(hash1) != len(hash2):
+            return False
+        
+        resultado = 0
+        for a, b in zip(hash1, hash2):
+            resultado |= a ^ b
+        
+        return resultado == 0
+    
+    def verificar_bloqueo_usuario(self, usuario):
+        """Verifica si un usuario está temporalmente bloqueado"""
+        if usuario not in self.usuarios:
+            return False
+        
+        bloqueo = self.usuarios[usuario].get("bloqueo_temporal")
+        if not bloqueo:
+            return False
+        
+        # Verificar si el bloqueo ha expirado
+        tiempo_bloqueo = datetime.datetime.fromisoformat(bloqueo)
+        ahora = datetime.datetime.now()
+        
+        if ahora > tiempo_bloqueo:
+            # Eliminar bloqueo expirado
+            self.usuarios[usuario]["bloqueo_temporal"] = None
+            self.guardar_usuarios()
+            return False
+        
+        return True
+    
+    def bloquear_usuario(self, usuario, duracion_segundos=None):
+        """Bloquea temporalmente un usuario"""
+        if usuario not in self.usuarios:
+            return False
+        
+        if duracion_segundos is None:
+            duracion_segundos = self.configuracion["bloqueo_temporal"]
+        
+        # Calcular tiempo de expiración del bloqueo
+        expiracion = datetime.datetime.now() + datetime.timedelta(seconds=duracion_segundos)
+        
+        # Actualizar usuario
+        self.usuarios[usuario]["bloqueo_temporal"] = expiracion.isoformat()
+        
+        # Guardar cambios
+        exito = self.guardar_usuarios()
+        
+        if exito:
+            logger.info(f"Usuario {usuario} bloqueado temporalmente hasta {expiracion}")
+        
+        return exito
+    
+    def cambiar_contrasena(self, usuario, contrasena_actual, nueva_contrasena):
+        """Cambia la contraseña de un usuario"""
+        if usuario not in self.usuarios:
+            return {"exito": False, "mensaje": "Usuario no encontrado"}
+        
+        # Verificar contraseña actual
+        if not self.verificar_contrasena(usuario, contrasena_actual):
+            return {"exito": False, "mensaje": "Contraseña actual incorrecta"}
+        
+        # Validar nueva contraseña
+        validacion = self.validar_complejidad_contrasena(nueva_contrasena)
+        if not validacion["cumple"]:
+            return {"exito": False, "mensaje": validacion["mensaje"]}
+        
+        # Verificar historial de contraseñas
+        if self.verificar_historial_contrasenas(usuario, nueva_contrasena):
+            return {"exito": False, "mensaje": "La contraseña nueva no puede ser igual a una contraseña reciente"}
+        
+        try:
+            # Guardar contraseña actual en historial
+            hash_actual = self.usuarios[usuario]["hash_contrasena"]
+            salt_actual = self.usuarios[usuario]["salt"]
+            
+            historial = self.usuarios[usuario].get("historico_contrasenas", [])
+            historial.append({"hash": hash_actual, "salt": salt_actual, "fecha": datetime.datetime.now().isoformat()})
+            
+            # Limitar tamaño del historial
+            max_historial = self.configuracion["almacenar_historial"]
+            if len(historial) > max_historial:
+                historial = historial[-max_historial:]
+            
+            # Generar nuevo hash
+            salt = os.urandom(16)
+            hash_contrasena = self.hash_contrasena(nueva_contrasena, salt)
+            
+            # Actualizar usuario
+            self.usuarios[usuario]["hash_contrasena"] = base64.b64encode(hash_contrasena).decode('utf-8')
+            self.usuarios[usuario]["salt"] = base64.b64encode(salt).decode('utf-8')
+            self.usuarios[usuario]["ultima_modificacion"] = datetime.datetime.now().isoformat()
+            self.usuarios[usuario]["historico_contrasenas"] = historial
+            
+            # Guardar cambios
+            exito = self.guardar_usuarios()
+            
+            if exito:
+                logger.info(f"Contraseña cambiada para usuario {usuario}")
+                return {"exito": True, "mensaje": "Contraseña cambiada exitosamente"}
+            else:
+                return {"exito": False, "mensaje": "Error al guardar la nueva contraseña"}
+        
+        except Exception as e:
+            logger.error(f"Error al cambiar contraseña para {usuario}: {str(e)}")
+            return {"exito": False, "mensaje": f"Error: {str(e)}"}
+    
+    def verificar_historial_contrasenas(self, usuario, nueva_contrasena):
+        """Verifica si la nueva contraseña existe en el historial reciente"""
+        if usuario not in self.usuarios:
+            return False
+        
+        historial = self.usuarios[usuario].get("historico_contrasenas", [])
+        
+        for entry in historial:
+            try:
+                hash_almacenado = base64.b64decode(entry["hash"])
+                salt = base64.b64decode(entry["salt"])
+                
+                # Generar hash con la nueva contraseña y el salt antiguo
+                hash_nueva = self.hash_contrasena(nueva_contrasena, salt)
+                
+                # Si coincide con alguna contraseña antigua
+                if self.comparar_hashes(hash_almacenado, hash_nueva):
+                    return True
+            except:
+                continue
+        
+        return False
+    
+    def generar_codigo_qr(self, usuario):
+        """Genera un código QR de autenticación para el usuario"""
+        if usuario not in self.usuarios:
+            return None
+        
+        try:
+            # Generar token temporal
+            token = self.generar_token_temporal(usuario)
+            
+            # Crear datos para el código QR
+            datos_qr = {
+                "usuario": usuario,
+                "token": token,
+                "timestamp": int(time.time()),
+                "expira": int(time.time() + self.conf_qr["duracion_token"])
+            }
+            
+            # Incluir información de red si está configurado
+            if self.conf_qr["incluir_mac"]:
+                datos_qr["mac"] = self.obtener_mac_address()
+            
+            if self.conf_qr["incluir_ip"]:
+                datos_qr["ip"] = self.obtener_ip_address()
+            
+            # Convertir a JSON y encriptar
+            datos_json = json.dumps(datos_qr)
+            datos_encriptados = self.encriptar_datos_qr(datos_json, usuario)
+            
+            # Generar QR
+            qr = qrcode.QRCode(
+                version=1,
+                error_correction=getattr(qrcode.constants, f'ERROR_CORRECT_{self.conf_qr["nivel_correccion"]}'),
+                box_size=10,
+                border=4,
+            )
+            qr.add_data(datos_encriptados)
+            qr.make(fit=True)
+
+            img = qr.make_image(fill_color="black", back_color="white")
+            
+            # Guardar temporalmente
+            ruta_temp = os.path.join(self.sistema.configuracion["general"]["directorio_datos"], 
+                                    "temp", f"qr_{usuario}_{int(time.time())}.png")
+            img.save(ruta_temp)
+            
+            # Registrar token
+            self.tokens_qr[token] = {
+                "usuario": usuario,
+                "creado": int(time.time()),
+                "expira": int(time.time() + self.conf_qr["duracion_token"]),
+                "usado": False
+            }
+            
+            return ruta_temp
+        
+        except Exception as e:
+            logger.error(f"Error al generar código QR para {usuario}: {str(e)}")
+            return None
+    
+    def encriptar_datos_qr(self, datos, usuario):
+        """Encripta los datos para el código QR"""
+        try:
+            # En una implementación real, utilizaríamos encriptación robusta
+            # Para este ejemplo, usamos una encriptación simple con codificación base64
+            return base64.b64encode(datos.encode('utf-8')).decode('utf-8')
+        except Exception as e:
+            logger.error(f"Error al encriptar datos QR: {str(e)}")
+            return datos
+    
+    def verificar_codigo_qr(self, datos_qr):
+        """Verifica un código QR escaneado"""
+        try:
+            # Desencriptar datos
+            datos_json = base64.b64decode(datos_qr).decode('utf-8')
+            datos = json.loads(datos_json)
+            
+            # Verificar expiración
+            if 'expira' in datos and int(time.time()) > datos['expira']:
+                logger.warning("Código QR expirado")
+                return False
+            
+            # Verificar token
+            if 'token' in datos and datos['token'] in self.tokens_qr:
+                token_info = self.tokens_qr[datos['token']]
+                
+                # Verificar que no esté usado y no haya expirado
+                if not token_info['usado'] and int(time.time()) <= token_info['expira']:
+                    # Marcar como usado
+                    self.tokens_qr[datos['token']]['usado'] = True
+                    return True
+            
+            return False
+        
+        except Exception as e:
+            logger.error(f"Error al verificar código QR: {str(e)}")
+            return False
+    
+    def generar_token_temporal(self, usuario):
+        """Genera un token temporal único para el usuario"""
+        # Generar token aleatorio
+        token = ''.join(random.choices(string.ascii_letters + string.digits, k=32))
+        
+        # Combinarlo con timestamp e ID de usuario para garantizar unicidad
+        timestamp = int(time.time())
+        token_hash = hashlib.sha256(f"{usuario}:{token}:{timestamp}".encode()).hexdigest()
+        
+        return token_hash
+    
+    def obtener_mac_address(self):
+        """Obtiene la dirección MAC del dispositivo"""
+        try:
+            # Este es un método simplificado, en una implementación real
+            # se utilizaría una biblioteca específica para la plataforma
+            mac_hex = uuid.getnode()
+            mac_str = ':'.join(['{:02x}'.format((mac_hex >> elements) & 0xff) 
+                              for elements in range(0, 8 * 6, 8)][::-1])
+            return mac_str
+        except:
+            return "00:00:00:00:00:00"
+    
+    def obtener_ip_address(self):
+        """Obtiene la dirección IP del dispositivo"""
+        try:
+            # Este método obtiene la IP local que se usaría para conexiones salientes
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            return ip
+        except:
+            return "127.0.0.1"
+    
+    def guardar_usuarios(self):
+        """Guarda el diccionario de usuarios en el archivo"""
+        try:
+            # Crear directorio si no existe
+            os.makedirs(
+
+// Exportar la clase
+module.exports = Autenticacion;

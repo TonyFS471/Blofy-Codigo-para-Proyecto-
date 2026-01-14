@@ -1,0 +1,226 @@
+// ========================================================
+// MÓDULO: MODO PORTÁTIL
+// ========================================================
+
+class ModoPortatil {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Modo Portátil';
+    this.activo = false;
+    this.configuracion = sistema.configuracion.modoPortatil;
+    
+    // Estado del módulo
+    this.dispositivo = null;
+    this.ultimaVerificacion = null;
+    this.intentosFallidos = 0;
+  }
+  
+  async inicializar() {
+    if (!this.configuracion.habilitado) {
+      logger.info(`${this.nombre} no está habilitado en la configuración`);
+      return false;
+    }
+    
+    try {
+      // Detectar si estamos en un dispositivo USB
+      const esDispositivoPortatil = this.detectarDispositivoPortatil();
+      
+      if (esDispositivoPortatil) {
+        logger.info("Blofy Defender ejecutándose en modo portátil");
+        this.sistema.estado.modoPortatil = true;
+        
+        // Identificar dispositivo
+        this.dispositivo = await this.identificarDispositivo();
+        
+        // Verificar dispositivo si está configurado
+        if (this.configuracion.verificarDispositivo) {
+          const verificacion = await this.verificarDispositivo();
+          if (!verificacion.exito) {
+            logger.warning(`Verificación de dispositivo fallida: ${verificacion.mensaje}`);
+          }
+        }
+      } else {
+        logger.info("Blofy Defender ejecutándose en modo local (no portátil)");
+        this.sistema.estado.modoPortatil = false;
+      }
+      
+      this.activo = true;
+      logger.info(`${this.nombre} inicializado correctamente`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}: ${error}`);
+      return false;
+    }
+  }
+  
+  detectarDispositivoPortatil() {
+    try {
+      // En una implementación real, detectaríamos si estamos en una unidad USB
+      // utilizando APIs específicas del sistema operativo
+      
+      // Para este ejemplo, simulamos la detección
+      const modoPortatil = process.env.BLOFY_PORTABLE === "true";
+      
+      return modoPortatil;
+    } catch (error) {
+      logger.error(`Error al detectar dispositivo portátil: ${error}`);
+      return false;
+    }
+  }
+  
+  async identificarDispositivo() {
+    try {
+      // En una implementación real, obtendríamos información del dispositivo USB
+      // como número de serie, modelo, etc.
+      
+      // Simular identificación
+      const info = {
+        tipo: "USB Flash Drive",
+        id: `USB_${Math.random().toString(36).substring(2, 10)}`,
+        serialNumber: `SN${Math.floor(Math.random() * 10000000)}`,
+        capacidad: "16GB",
+        fabricante: "Generic",
+        fechaDeteccion: new Date().toISOString()
+      };
+      
+      logger.info(`Dispositivo portátil identificado: ${info.tipo} (${info.id})`);
+      
+      return info;
+    } catch (error) {
+      logger.error(`Error al identificar dispositivo: ${error}`);
+      return null;
+    }
+  }
+  
+  async verificarDispositivo() {
+    try {
+      // En una implementación real, verificaríamos que el dispositivo USB
+      // es el mismo que se usó para instalar la aplicación
+      
+      // Para este ejemplo, simulamos la verificación
+      const esDispositivoValido = Math.random() < 0.95; // 95% de éxito
+      
+      this.ultimaVerificacion = new Date().toISOString();
+      
+      if (!esDispositivoValido) {
+        this.intentosFallidos++;
+        
+        logger.warning(`Verificación de dispositivo fallida. Intento ${this.intentosFallidos} de ${this.configuracion.intentosMaximosPortatil}`);
+        
+        // Verificar si excede intentos máximos
+        if (this.configuracion.autoDestruccion && 
+            this.intentosFallidos >= this.configuracion.intentosMaximosPortatil) {
+          this.autodestruir();
+          return {
+            exito: false,
+            mensaje: "Dispositivo no verificado. Autodestrucción iniciada"
+          };
+        }
+        
+        return {
+          exito: false,
+          mensaje: "Dispositivo no verificado",
+          intentosRestantes: this.configuracion.intentosMaximosPortatil - this.intentosFallidos
+        };
+      }
+      
+      // Reiniciar contador de intentos fallidos
+      this.intentosFallidos = 0;
+      
+      logger.info("Dispositivo portátil verificado correctamente");
+      
+      return {
+        exito: true,
+        mensaje: "Dispositivo verificado correctamente",
+        dispositivo: this.dispositivo
+      };
+    } catch (error) {
+      logger.error(`Error al verificar dispositivo: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  autodestruir() {
+    try {
+      logger.warning("Iniciando autodestrucción del modo portátil");
+      
+      // En una implementación real, eliminaríamos de forma segura todos los datos
+      // sensibles almacenados en el dispositivo
+      
+      // Para este ejemplo, simulamos el proceso
+      logger.warning("Eliminando datos sensibles...");
+      
+      // Simular eliminación
+      setTimeout(() => {
+        logger.warning("Autodestrucción completada. Todos los datos sensibles eliminados");
+        
+        // Dejar sistema inutilizable
+        this.sistema.estado.activo = false;
+        this.sistema.estado.bloqueado = true;
+        this.sistema.estado.motivoBloqueo = "autodestruccion";
+      }, 1000);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error en autodestrucción: ${error}`);
+      return false;
+    }
+  }
+  
+  async encriptarSistemaCompleto() {
+    try {
+      if (!this.configuracion.encriptacionCompleta) {
+        return {
+          exito: false,
+          mensaje: "Encriptación completa no habilitada en configuración"
+        };
+      }
+      
+      logger.info("Iniciando encriptación completa del sistema portátil");
+      
+      // En una implementación real, encriptaríamos todos los archivos del sistema
+      // usando un algoritmo fuerte como AES-256
+      
+      // Simular proceso de encriptación
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      
+      logger.info("Encriptación completa finalizada");
+      
+      return {
+        exito: true,
+        mensaje: "Sistema encriptado completamente"
+      };
+    } catch (error) {
+      logger.error(`Error en encriptación completa: ${error}`);
+      return {
+        exito: false,
+        mensaje: `Error: ${error.message}`
+      };
+    }
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      activo: this.activo,
+      modoPortatil: this.sistema.estado.modoPortatil,
+      dispositivo: this.dispositivo,
+      ultimaVerificacion: this.ultimaVerificacion,
+      intentosFallidos: this.intentosFallidos,
+      autoDestruccion: this.configuracion.autoDestruccion,
+      encriptacionCompleta: this.configuracion.encriptacionCompleta
+    };
+  }
+  
+  async cerrar() {
+    this.activo = false;
+    logger.info(`${this.nombre} cerrado correctamente`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = ModoPortatil;

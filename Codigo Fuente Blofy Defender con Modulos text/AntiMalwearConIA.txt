@@ -1,0 +1,1051 @@
+// ========================================================
+// MÓDULO: ANTIMALWARE CON INTELIGENCIA ARTIFICIAL
+// ========================================================
+
+class AntiMalware {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'AntiMalware con IA';
+    this.activo = false;
+    this.configuracion = {
+      directoriosCriticos: [
+        '/bin', '/sbin', '/usr/bin', '/usr/sbin', // Unix/Linux
+        'C:\\Windows\\System32', 'C:\\Program Files', // Windows
+        '/Library/LaunchAgents', '/Library/LaunchDaemons', // macOS
+        process.env.HOME || process.env.USERPROFILE // Home del usuario
+      ],
+      extensionesSospechosas: [
+        'exe', 'dll', 'js', 'vbs', 'bat', 'cmd', 'ps1', 'sh',
+        'jar', 'py', 'php', 'apk', 'bin'
+      ],
+      nivelProteccion: 'alto', // bajo, medio, alto, máximo
+      scanProgramado: true,
+      horaScan: '03:30', // formato 24h
+      analizarDescargas: true,
+      proteccionTiempoReal: true,
+      modeloIAActivo: true,
+      directorioModelos: './modelos_ia',
+      directorioDefiniciones: './definiciones_virus',
+      directorioAnalisis: './analisis_malware',
+      directorioCuarentena: './cuarentena',
+      umbralDeteccion: 0.75, // 0-1, siendo 1 muy estricto
+      maxArchivoAnalisis: 100 * 1024 * 1024 // 100 MB
+    };
+    
+    // Estado del módulo
+    this.estado = {
+      ultimoEscaneo: null,
+      amenazasDetectadas: 0,
+      amenazasResueltas: 0,
+      modeloCargado: false,
+      versionDefiniciones: 'desconocida',
+      scanEnProgreso: false
+    };
+    
+    // Modelo de IA para detección
+    this.modeloIA = null;
+    this.vectorizador = null;
+    
+    // Base de firmas tradicional
+    this.firmasVirus = new Map();
+    
+    // Monitorización en tiempo real
+    this.watcher = null;
+    
+    // Cache de análisis recientes
+    this.cacheAnalisis = new Map();
+  }
+  
+  async inicializar() {
+    try {
+      // Crear directorios si no existen
+      this.crearDirectoriosNecesarios();
+      
+      // Cargar base de firmas de virus
+      await this.cargarFirmasVirus();
+      
+      // Cargar modelo de IA
+      if (this.configuracion.modeloIAActivo) {
+        await this.cargarModeloIA();
+      }
+      
+      // Iniciar protección en tiempo real si está configurada
+      if (this.configuracion.proteccionTiempoReal) {
+        await this.iniciarProteccionTiempoReal();
+      }
+      
+      // Establecer estado activo
+      this.activo = true;
+      logger.info(`${this.nombre} inicializado correctamente`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al inicializar ${this.nombre}:`, error);
+      return false;
+    }
+  }
+  
+  crearDirectoriosNecesarios() {
+    const directorios = [
+      this.configuracion.directorioModelos,
+      this.configuracion.directorioDefiniciones,
+      this.configuracion.directorioAnalisis,
+      this.configuracion.directorioCuarentena
+    ];
+    
+    for (const dir of directorios) {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+        logger.info(`Directorio creado: ${dir}`);
+      }
+    }
+  }
+  
+  async cargarFirmasVirus() {
+    logger.info('Cargando firmas de virus...');
+    
+    try {
+      const rutaDefiniciones = path.join(this.configuracion.directorioDefiniciones, 'definiciones.json');
+      
+      // Verificar si el archivo existe
+      if (!fs.existsSync(rutaDefiniciones)) {
+        // Crear archivo de definiciones básico si no existe
+        const definicionesBasicas = {
+          version: '1.0.0',
+          fecha: new Date().toISOString(),
+          firmas: []
+        };
+        
+        fs.writeFileSync(rutaDefiniciones, JSON.stringify(definicionesBasicas, null, 2));
+        this.estado.versionDefiniciones = definicionesBasicas.version;
+        logger.info('Archivo de definiciones de virus creado con configuración básica');
+        return;
+      }
+      
+      // Cargar definiciones
+      const definiciones = JSON.parse(fs.readFileSync(rutaDefiniciones, 'utf8'));
+      
+      // Almacenar en el mapa para acceso rápido
+      for (const firma of definiciones.firmas) {
+        this.firmasVirus.set(firma.hash, {
+          nombre: firma.nombre,
+          tipo: firma.tipo,
+          severidad: firma.severidad,
+          identificador: firma.id
+        });
+      }
+      
+      this.estado.versionDefiniciones = definiciones.version;
+      logger.info(`Se cargaron ${this.firmasVirus.size} firmas de virus (versión ${definiciones.version})`);
+    } catch (error) {
+      logger.error('Error al cargar firmas de virus:', error);
+      throw error;
+    }
+  }
+  
+  async cargarModeloIA() {
+    logger.info('Cargando modelo de IA para detección de malware...');
+    
+    try {
+      // Verificar que el directorio de modelos existe
+      if (!fs.existsSync(this.configuracion.directorioModelos)) {
+        fs.mkdirSync(this.configuracion.directorioModelos, { recursive: true });
+      }
+      
+      // Ruta del modelo
+      const rutaModelo = path.join(this.configuracion.directorioModelos, 'modelo_malware');
+      const rutaVectorizador = path.join(this.configuracion.directorioModelos, 'vectorizador');
+      
+      // Verificar si el modelo existe
+      if (!fs.existsSync(`${rutaModelo}.json`)) {
+        logger.warn('No se encontró un modelo de IA pre-entrenado. Se utilizará un modelo básico.');
+        await this.entrenarModeloBasico();
+      } else {
+        // Cargar modelo pre-entrenado
+        try {
+          // En una implementación real, aquí cargaríamos el modelo desde el archivo
+          // Para esta simulación, sólo indicamos que el modelo está cargado
+          
+          this.modeloIA = {
+            predict: (caracteristicas) => {
+              // Simulación de predicción
+              // En un sistema real, esto invocaría al modelo TensorFlow
+              const riesgos = ['bajo', 'medio', 'alto', 'crítico'];
+              const puntuacion = Math.random(); // Simulación
+              
+              return {
+                puntuacion,
+                riesgo: riesgos[Math.floor(puntuacion * riesgos.length)],
+                esMalware: puntuacion > this.configuracion.umbralDeteccion
+              };
+            }
+          };
+          
+          this.vectorizador = {
+            transform: (datos) => {
+              // Simulación de vectorización
+              // En un sistema real, esto transformaría los datos en vectores numéricos
+              return [Math.random(), Math.random(), Math.random(), Math.random()];
+            }
+          };
+          
+          this.estado.modeloCargado = true;
+          logger.info('Modelo de IA cargado correctamente');
+        } catch (error) {
+          logger.error('Error al cargar modelo de IA:', error);
+          this.estado.modeloCargado = false;
+        }
+      }
+    } catch (error) {
+      logger.error('Error al cargar el modelo de IA:', error);
+      throw error;
+    }
+  }
+  
+  async entrenarModeloBasico() {
+    logger.info('Entrenando modelo básico de detección...');
+    
+    try {
+      // En una implementación real, aquí entrenaríamos un modelo con TensorFlow.js
+      // Para esta simulación, simplemente creamos un modelo simulado
+      
+      // Simular entrenamiento (pausa)
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      
+      // Modelo simulado
+      this.modeloIA = {
+        predict: (caracteristicas) => {
+          // Simulación de predicción
+          const riesgos = ['bajo', 'medio', 'alto', 'crítico'];
+          const puntuacion = Math.random(); // Simulación
+          
+          return {
+            puntuacion,
+            riesgo: riesgos[Math.floor(puntuacion * riesgos.length)],
+            esMalware: puntuacion > this.configuracion.umbralDeteccion
+          };
+        }
+      };
+      
+      this.vectorizador = {
+        transform: (datos) => {
+          // Simulación de vectorización
+          return [Math.random(), Math.random(), Math.random(), Math.random()];
+        }
+      };
+      
+      // Guardar modelo (simulado)
+      const rutaModelo = path.join(this.configuracion.directorioModelos, 'modelo_malware.json');
+      fs.writeFileSync(rutaModelo, JSON.stringify({ tipo: "modelo_simulado" }));
+      
+      const rutaVectorizador = path.join(this.configuracion.directorioModelos, 'vectorizador.json');
+      fs.writeFileSync(rutaVectorizador, JSON.stringify({ tipo: "vectorizador_simulado" }));
+      
+      this.estado.modeloCargado = true;
+      logger.info('Modelo básico entrenado y guardado correctamente');
+    } catch (error) {
+      logger.error('Error al entrenar modelo básico:', error);
+      this.estado.modeloCargado = false;
+      throw error;
+    }
+  }
+  
+  async iniciarProteccionTiempoReal() {
+    logger.info('Iniciando protección en tiempo real...');
+    
+    try {
+      // En una implementación real, aquí configuraríamos un sistema de vigilancia de archivos
+      // Por ejemplo, utilizando fs.watch o alguna librería de observación de archivos
+      
+      // Para esta simulación, simplemente establecemos un temporizador que simula detecciones
+      setInterval(() => {
+        if (this.activo && this.configuracion.proteccionTiempoReal) {
+          // Simulamos una probabilidad baja de detectar algo
+          if (Math.random() < 0.01) { // 1% de probabilidad
+            this.simularDeteccionTiempoReal();
+          }
+        }
+      }, 30000); // Cada 30 segundos
+      
+      logger.info('Protección en tiempo real iniciada');
+    } catch (error) {
+      logger.error('Error al iniciar protección en tiempo real:', error);
+      throw error;
+    }
+  }
+  
+  simularDeteccionTiempoReal() {
+    // Directorio simulado
+    const directorios = [
+      '/downloads', '/temp', '/documents',
+      'C:\\Users\\User\\Downloads', 'C:\\Temp'
+    ];
+    
+    const archivos = [
+      'documento.pdf.exe', 'factura.js', 'actualización.bat',
+      'foto.jpg.vbs', 'instalador.msi'
+    ];
+    
+    // Seleccionar aleatoriamente un archivo y directorio
+    const directorio = directorios[Math.floor(Math.random() * directorios.length)];
+    const archivo = archivos[Math.floor(Math.random() * archivos.length)];
+    const rutaCompleta = path.join(directorio, archivo);
+    
+    // Categorías de malware para simulación
+    const tiposMalware = [
+      'troyano', 'ransomware', 'spyware', 'adware', 'rootkit',
+      'gusano', 'backdoor', 'keylogger', 'cryptominer'
+    ];
+    
+    const tipo = tiposMalware[Math.floor(Math.random() * tiposMalware.length)];
+    const nivelRiesgo = Math.random() < 0.3 ? 'crítico' : (Math.random() < 0.7 ? 'alto' : 'medio');
+    
+    // Simular hasheo
+    const hashArchivo = crypto.createHash('sha256').update(rutaCompleta + Date.now()).digest('hex');
+    
+    // Notificar detección
+    this.notificarAmenazaDetectada({
+      ruta: rutaCompleta,
+      tipo,
+      nombre: `${tipo.charAt(0).toUpperCase() + tipo.slice(1)}.Generic`,
+      nivelRiesgo,
+      hash: hashArchivo,
+      detalles: `Archivo sospechoso detectado: ${rutaCompleta}`
+    });
+    
+    // Realizar acción automática según configuración
+    if (nivelRiesgo === 'crítico' || this.configuracion.nivelProteccion === 'máximo') {
+      this.ponerEnCuarentena(hashArchivo); // En un sistema real sería el ID de la amenaza
+    }
+  }
+  
+  notificarAmenazaDetectada(amenaza) {
+    logger.warn(`[AMENAZA DETECTADA] ${amenaza.tipo}: ${amenaza.ruta} (Riesgo: ${amenaza.nivelRiesgo})`);
+    
+    // Incrementar contador
+    this.estado.amenazasDetectadas++;
+    
+    // Publicar evento
+    this.sistema.eventBus.publicar('malware:detectado', {
+      tipo: amenaza.tipo,
+      ruta: amenaza.ruta,
+      nivel_riesgo: amenaza.nivelRiesgo,
+      descripcion: amenaza.detalles || amenaza.nombre,
+      hash_archivo: amenaza.hash,
+      accion_tomada: amenaza.accion || 'detectado',
+      cuarentena: false,
+      modulo: 'anti_malware'
+    });
+  }
+  
+  async escanearSistema(opciones = {}) {
+    if (!this.activo) {
+      throw new Error('El antimalware no está activo');
+    }
+    
+    if (this.estado.scanEnProgreso) {
+      throw new Error('Ya hay un escaneo en progreso');
+    }
+    
+    logger.info('Iniciando escaneo completo del sistema...');
+    this.estado.scanEnProgreso = true;
+    
+    try {
+      // Establecer opciones de escaneo
+      const opcionesScan = {
+        directorios: opciones.directorios || this.configuracion.directoriosCriticos,
+        escaneoRapido: opciones.escaneoRapido || false,
+        incluyeSubdirectorios: opciones.incluyeSubdirectorios !== false, // Por defecto true
+        maxArchivos: opciones.maxArchivos || 1000 // Límite para simulación
+      };
+      
+      // Simulamos el proceso de escaneo
+      const resultado = await this.simularEscaneoSistema(opcionesScan);
+      
+      // Actualizar estado
+      this.estado.ultimoEscaneo = new Date().toISOString();
+      this.estado.scanEnProgreso = false;
+      
+      logger.info(`Escaneo completado. Se encontraron ${resultado.amenazas} amenazas.`);
+      
+      return resultado;
+    } catch (error) {
+      this.estado.scanEnProgreso = false;
+      logger.error('Error durante el escaneo del sistema:', error);
+      throw error;
+    }
+  }
+  
+  async simularEscaneoSistema(opciones) {
+    // Simulación del proceso de escaneo
+    const numArchivosSimulados = Math.min(opciones.maxArchivos, 1000);
+    const archivosPorSegundo = 50; // Para simular la velocidad
+    
+    let archivosEscaneados = 0;
+    let amenazasEncontradas = 0;
+    
+    // Directorio de resultados
+    const dirResultados = path.join(this.configuracion.directorioAnalisis, `scan_${Date.now()}`);
+    if (!fs.existsSync(dirResultados)) {
+      fs.mkdirSync(dirResultados, { recursive: true });
+    }
+    
+    // Archivo de log del escaneo
+    const logFile = path.join(dirResultados, 'scan_log.txt');
+    fs.writeFileSync(logFile, `Escaneo iniciado: ${new Date().toISOString()}\n`);
+    
+    // Categorías de malware para simulación
+    const tiposMalware = [
+      'troyano', 'ransomware', 'spyware', 'adware', 'rootkit',
+      'gusano', 'backdoor', 'keylogger', 'cryptominer'
+    ];
+    
+    // Simular el proceso iterativo de escaneo
+    for (let i = 0; i < numArchivosSimulados; i += archivosPorSegundo) {
+      // Pausa para simular el tiempo de procesamiento
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      
+      // Número de archivos procesados en este lote
+      const archivosLote = Math.min(archivosPorSegundo, numArchivosSimulados - i);
+      archivosEscaneados += archivosLote;
+      
+      // Simular detección de malware (baja probabilidad)
+      if (Math.random() < 0.03) { // 3% de probabilidad por lote
+        amenazasEncontradas++;
+        
+        // Simular archivo malicioso detectado
+        const directorioSimulado = opciones.directorios[Math.floor(Math.random() * opciones.directorios.length)];
+        const nombreArchivo = `malware_${Date.now()}_${Math.floor(Math.random() * 1000)}.exe`;
+        const rutaCompleta = path.join(directorioSimulado, nombreArchivo);
+        
+        // Seleccionar tipo de malware aleatoriamente
+        const tipoMalware = tiposMalware[Math.floor(Math.random() * tiposMalware.length)];
+        const nombreMalware = `${tipoMalware.charAt(0).toUpperCase() + tipoMalware.slice(1)}.Generic.${String.fromCharCode(65 + Math.floor(Math.random() * 26))}`;
+        
+        // Registrar en log
+        fs.appendFileSync(logFile, `[AMENAZA] ${rutaCompleta}: ${nombreMalware}\n`);
+        
+        // Notificar amenaza
+        this.notificarAmenazaDetectada({
+          ruta: rutaCompleta,
+          tipo: tipoMalware,
+          nombre: nombreMalware,
+          nivelRiesgo: Math.random() < 0.5 ? 'alto' : 'medio',
+          hash: crypto.createHash('sha256').update(rutaCompleta).digest('hex'),
+          detalles: `Archivo malicioso detectado durante escaneo: ${rutaCompleta}`
+        });
+      }
+      
+      // Actualizar log
+      fs.appendFileSync(logFile, `Progreso: ${archivosEscaneados}/${numArchivosSimulados} archivos\n`);
+    }
+    
+    // Finalizar log
+    fs.appendFileSync(logFile, `Escaneo completado: ${new Date().toISOString()}\n`);
+    fs.appendFileSync(logFile, `Total archivos escaneados: ${archivosEscaneados}\n`);
+    fs.appendFileSync(logFile, `Total amenazas detectadas: ${amenazasEncontradas}\n`);
+    
+    return {
+      exito: true,
+      archivosEscaneados,
+      amenazas: amenazasEncontradas,
+      duracion: numArchivosSimulados / archivosPorSegundo, // en segundos
+      logFile
+    };
+  }
+  
+  async analizarArchivo(rutaArchivo) {
+    if (!this.activo) {
+      throw new Error('El antimalware no está activo');
+    }
+    
+    logger.info(`Analizando archivo: ${rutaArchivo}`);
+    
+    try {
+      // Verificar si el archivo existe
+      if (!fs.existsSync(rutaArchivo)) {
+        throw new Error(`El archivo no existe: ${rutaArchivo}`);
+      }
+      
+      // Verificar tamaño del archivo
+      const stats = fs.statSync(rutaArchivo);
+      if (stats.size > this.configuracion.maxArchivoAnalisis) {
+        throw new Error(`El archivo excede el tamaño máximo permitido para análisis: ${rutaArchivo}`);
+      }
+      
+      // Calcular hash del archivo
+      const hash = await this.calcularHashArchivo(rutaArchivo);
+      
+      // Verificar en caché si ya fue analizado recientemente
+      if (this.cacheAnalisis.has(hash)) {
+        const analisisPrevio = this.cacheAnalisis.get(hash);
+        if (Date.now() - analisisPrevio.timestamp < 3600000) { // 1 hora
+          logger.info(`Utilizando resultado de análisis en caché para: ${rutaArchivo}`);
+          return analisisPrevio.resultado;
+        }
+      }
+      
+      // Comprobar si coincide con alguna firma
+      if (this.firmasVirus.has(hash)) {
+        const amenaza = this.firmasVirus.get(hash);
+        
+        // Notificar amenaza detectada
+        this.notificarAmenazaDetectada({
+          ruta: rutaArchivo,
+          tipo: amenaza.tipo,
+          nombre: amenaza.nombre,
+          nivelRiesgo: amenaza.severidad,
+          hash,
+          detalles: `Archivo malicioso detectado: ${amenaza.nombre} (${amenaza.tipo})`
+        });
+        
+        // Guardar resultado en caché
+        const resultado = {
+          esMalicioso: true,
+          amenaza: amenaza.nombre,
+          tipo: amenaza.tipo,
+          nivelRiesgo: amenaza.severidad,
+          metodoDeteccion: 'firma',
+          hash
+        };
+        
+        this.cacheAnalisis.set(hash, {
+          timestamp: Date.now(),
+          resultado
+        });
+        
+        return resultado;
+      }
+      
+      // Si no coincide con firmas, analizar con IA
+      if (this.configuracion.modeloIAActivo && this.estado.modeloCargado) {
+        // Extraer características del archivo
+        const caracteristicas = await this.extraerCaracteristicasArchivo(rutaArchivo);
+        
+        // Vectorizar las características
+        const vector = this.vectorizador.transform(caracteristicas);
+        
+        // Analizar con el modelo
+        const prediccion = this.modeloIA.predict(vector);
+        
+        // Determinar si es malicioso según umbral de detección
+        const esMalicioso = prediccion.esMalware;
+        
+        // Si es malicioso según IA
+        if (esMalicioso) {
+          // Generar nombre genérico basado en características
+          const nombreGenerico = this.generarNombreGenerico(caracteristicas);
+          
+          // Notificar amenaza detectada
+          this.notificarAmenazaDetectada({
+            ruta: rutaArchivo,
+            tipo: 'desconocido',
+            nombre: nombreGenerico,
+            nivelRiesgo: prediccion.riesgo,
+            hash,
+            detalles: `Archivo potencialmente malicioso detectado mediante IA: ${nombreGenerico} (Confianza: ${(prediccion.puntuacion * 100).toFixed(2)}%)`
+          });
+        }
+        
+        // Guardar resultado en caché
+        const resultado = {
+          esMalicioso,
+          amenaza: esMalicioso ? this.generarNombreGenerico(caracteristicas) : null,
+          tipo: esMalicioso ? 'desconocido' : null,
+          nivelRiesgo: prediccion.riesgo,
+          metodoDeteccion: 'ia',
+          puntuacion: prediccion.puntuacion,
+          hash
+        };
+        
+        this.cacheAnalisis.set(hash, {
+          timestamp: Date.now(),
+          resultado
+        });
+        
+        return resultado;
+      } else {
+        // Si no hay modelo IA, análisis heurístico básico
+        const esRiesgoso = this.analisisHeuristicoBasico(rutaArchivo);
+        
+        // Guardar resultado en caché
+        const resultado = {
+          esMalicioso: esRiesgoso.sospechoso,
+          amenaza: esRiesgoso.sospechoso ? 'Archivo sospechoso' : null,
+          tipo: esRiesgoso.sospechoso ? 'desconocido' : null,
+          nivelRiesgo: esRiesgoso.nivel,
+          metodoDeteccion: 'heurístico',
+          razon: esRiesgoso.razon,
+          hash
+        };
+        
+        this.cacheAnalisis.set(hash, {
+          timestamp: Date.now(),
+          resultado
+        });
+        
+        // Notificar si es sospechoso
+        if (esRiesgoso.sospechoso) {
+          this.notificarAmenazaDetectada({
+            ruta: rutaArchivo,
+            tipo: 'desconocido',
+            nombre: 'Archivo sospechoso',
+            nivelRiesgo: esRiesgoso.nivel,
+            hash,
+            detalles: `Archivo sospechoso detectado: ${esRiesgoso.razon}`
+          });
+        }
+        
+        return resultado;
+      }
+    } catch (error) {
+      logger.error(`Error al analizar archivo ${rutaArchivo}:`, error);
+      throw error;
+    }
+  }
+  
+  async calcularHashArchivo(rutaArchivo) {
+    return new Promise((resolve, reject) => {
+      const hash = crypto.createHash('sha256');
+      const stream = fs.createReadStream(rutaArchivo);
+      
+      stream.on('data', data => hash.update(data));
+      stream.on('end', () => resolve(hash.digest('hex')));
+      stream.on('error', error => reject(error));
+    });
+  }
+  
+  async extraerCaracteristicasArchivo(rutaArchivo) {
+    // En una implementación real, extraeríamos múltiples características del archivo
+    // como patrones de bytes, strings, comportamiento, cabeceras, etc.
+    
+    // Para esta simulación, generamos características aleatorias
+    return {
+      extension: path.extname(rutaArchivo).toLowerCase(),
+      tamano: fs.statSync(rutaArchivo).size,
+      permisos: fs.statSync(rutaArchivo).mode,
+      fechaModificacion: fs.statSync(rutaArchivo).mtime.getTime(),
+      ejectuable: this.esArchivoEjecutable(rutaArchivo),
+      nombreSospechoso: this.nombreArchivoSospechoso(rutaArchivo),
+      // Simulación de características internas
+      entropiaBytes: Math.random() * 8, // 0-8
+      numFuncionesSospechosas: Math.floor(Math.random() * 10),
+      numImportacionesSospechosas: Math.floor(Math.random() * 8),
+      tieneStringsSospechosos: Math.random() < 0.2, // 20% probabilidad
+      tieneCapacidadAutoReplicacion: Math.random() < 0.05,
+      intentaOcultarse: Math.random() < 0.1
+    };
+  }
+  
+  esArchivoEjecutable(rutaArchivo) {
+    const ext = path.extname(rutaArchivo).toLowerCase().substring(1);
+    return this.configuracion.extensionesSospechosas.includes(ext);
+  }
+  
+  nombreArchivoSospechoso(rutaArchivo) {
+    const nombreBase = path.basename(rutaArchivo).toLowerCase();
+    
+    // Patrones sospechosos en nombres
+    const patrones = [
+      /\..*\.exe$/i, // doble extensión
+      /install.*exe/i, 
+      /crack/i,
+      /hack/i,
+      /keygen/i,
+      /patch/i,
+      /update.*exe/i,
+      /setup.*\.js$/i,
+      /\.pdf\.exe$/i
+    ];
+    
+    return patrones.some(patron => patron.test(nombreBase));
+  }
+  
+  analisisHeuristicoBasico(rutaArchivo) {
+    const ext = path.extname(rutaArchivo).toLowerCase().substring(1);
+    const nombreArchivo = path.basename(rutaArchivo).toLowerCase();
+    
+    // Verificar extensión
+    if (this.configuracion.extensionesSospechosas.includes(ext)) {
+      // Verificar si el nombre parece sospechoso
+      if (this.nombreArchivoSospechoso(rutaArchivo)) {
+        return {
+          sospechoso: true,
+          nivel: 'alto',
+          razon: `Nombre de archivo sospechoso con extensión ejecutable: ${nombreArchivo}`
+        };
+      }
+      
+      // Verificar tamaño sospechosamente pequeño para un ejecutable
+      const tamano = fs.statSync(rutaArchivo).size;
+      if (ext === 'exe' && tamano < 50000) { // Menos de 50 KB
+        return {
+          sospechoso: true,
+          nivel: 'medio',
+          razon: `Archivo ejecutable sospechosamente pequeño: ${tamano} bytes`
+        };
+      }
+    }
+    
+    // Extensiones que intentan ocultarse como otras
+    if (/\.(jpg|png|gif|pdf|doc|docx)\.(exe|js|vbs|bat)$/i.test(nombreArchivo)) {
+      return {
+        sospechoso: true,
+        nivel: 'alto',
+        razon: `Archivo ejecutable intentando ocultarse como otro tipo de archivo: ${nombreArchivo}`
+      };
+    }
+    
+    // No parece sospechoso
+    return {
+      sospechoso: false,
+      nivel: 'bajo',
+      razon: 'No se detectaron características sospechosas'
+    };
+  }
+  
+  generarNombreGenerico(caracteristicas) {
+    // Genera un nombre genérico basado en las características
+    
+    // Prefijos según el tipo probable
+    let prefijo = 'Malware';
+    
+    if (caracteristicas.tieneCapacidadAutoReplicacion) {
+      prefijo = 'Worm'; // Gusano
+    } else if (caracteristicas.intentaOcultarse) {
+      prefijo = 'Trojan'; // Troyano
+    } else if (caracteristicas.tieneStringsSospechosos && caracteristicas.numFuncionesSospechosas > 5) {
+      prefijo = 'Spyware';
+    }
+    
+    // Sufijo aleatorio
+    const letras = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const letra1 = letras[Math.floor(Math.random() * letras.length)];
+    const letra2 = letras[Math.floor(Math.random() * letras.length)];
+    const numero = Math.floor(Math.random() * 9000 + 1000);
+    
+    return `${prefijo}.Gen.${letra1}${letra2}${numero}`;
+  }
+  
+  async ponerEnCuarentena(amenazaId) {
+    try {
+      logger.info(`Poniendo amenaza en cuarentena: ${amenazaId}`);
+      
+      // Buscar la amenaza en la base de datos
+      const amenaza = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM amenazas WHERE id = ? OR hash_archivo = ?',
+          [amenazaId, amenazaId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Amenaza no encontrada'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Verificar si el archivo existe
+      if (!fs.existsSync(amenaza.ruta)) {
+        throw new Error(`El archivo de la amenaza no existe: ${amenaza.ruta}`);
+      }
+      
+      // Mover a cuarentena
+      const nombreArchivoCuarentena = `${path.basename(amenaza.ruta)}.${Date.now()}.quarantine`;
+      const rutaCuarentena = path.join(this.configuracion.directorioCuarentena, nombreArchivoCuarentena);
+      
+      // Asegurar que el directorio de cuarentena existe
+      if (!fs.existsSync(this.configuracion.directorioCuarentena)) {
+        fs.mkdirSync(this.configuracion.directorioCuarentena, { recursive: true });
+      }
+      
+      // Mover el archivo (en un sistema real lo encriptaríamos primero)
+      await fs.promises.copyFile(amenaza.ruta, rutaCuarentena);
+      await fs.promises.unlink(amenaza.ruta);
+      
+      // Actualizar estado en la base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'UPDATE amenazas SET cuarentena = 1, accion_tomada = ?, estado = ? WHERE id = ?',
+          ['cuarentena', 'en_cuarentena', amenaza.id],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Notificar acción
+      this.sistema.eventBus.publicar('malware:cuarentena', {
+        id: amenaza.id,
+        tipo: amenaza.tipo,
+        ruta: amenaza.ruta,
+        rutaCuarentena,
+        modulo: 'anti_malware'
+      });
+      
+      // Incrementar contador
+      this.estado.amenazasResueltas++;
+      
+      return {
+        exito: true,
+        mensaje: `Amenaza puesta en cuarentena: ${amenaza.tipo} - ${amenaza.ruta}`,
+        rutaCuarentena
+      };
+    } catch (error) {
+      logger.error(`Error al poner amenaza en cuarentena: ${error.message}`);
+      return {
+        exito: false,
+        mensaje: `Error al poner amenaza en cuarentena: ${error.message}`
+      };
+    }
+  }
+  
+  async eliminarAmenaza(amenazaId) {
+    try {
+      logger.info(`Eliminando amenaza: ${amenazaId}`);
+      
+      // Buscar la amenaza en la base de datos
+      const amenaza = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM amenazas WHERE id = ? OR hash_archivo = ?',
+          [amenazaId, amenazaId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Amenaza no encontrada'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Verificar si está en cuarentena
+      if (amenaza.cuarentena === 1) {
+        // Buscar archivo en cuarentena
+        const archivosEnCuarentena = fs.readdirSync(this.configuracion.directorioCuarentena);
+        const archivoEnCuarentena = archivosEnCuarentena.find(a => a.includes(path.basename(amenaza.ruta)));
+        
+        if (archivoEnCuarentena) {
+          const rutaCompleta = path.join(this.configuracion.directorioCuarentena, archivoEnCuarentena);
+          await fs.promises.unlink(rutaCompleta);
+        }
+      } else {
+        // Verificar si el archivo original existe
+        if (fs.existsSync(amenaza.ruta)) {
+          await fs.promises.unlink(amenaza.ruta);
+        }
+      }
+      
+      // Actualizar estado en la base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'UPDATE amenazas SET accion_tomada = ?, estado = ? WHERE id = ?',
+          ['eliminado', 'eliminado', amenaza.id],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Notificar acción
+      this.sistema.eventBus.publicar('malware:eliminado', {
+        id: amenaza.id,
+        tipo: amenaza.tipo,
+        ruta: amenaza.ruta,
+        modulo: 'anti_malware'
+      });
+      
+      // Incrementar contador
+      this.estado.amenazasResueltas++;
+      
+      return {
+        exito: true,
+        mensaje: `Amenaza eliminada: ${amenaza.tipo} - ${amenaza.ruta}`
+      };
+    } catch (error) {
+      logger.error(`Error al eliminar amenaza: ${error.message}`);
+      return {
+        exito: false,
+        mensaje: `Error al eliminar amenaza: ${error.message}`
+      };
+    }
+  }
+  
+  async restaurarDeCuarentena(amenazaId) {
+    try {
+      logger.info(`Restaurando amenaza de cuarentena: ${amenazaId}`);
+      
+      // Buscar la amenaza en la base de datos
+      const amenaza = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT * FROM amenazas WHERE id = ? OR hash_archivo = ?',
+          [amenazaId, amenazaId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Amenaza no encontrada'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Verificar que está en cuarentena
+      if (amenaza.cuarentena !== 1) {
+        throw new Error('La amenaza no está en cuarentena');
+      }
+      
+      // Buscar archivo en cuarentena
+      const archivosEnCuarentena = fs.readdirSync(this.configuracion.directorioCuarentena);
+      const archivoEnCuarentena = archivosEnCuarentena.find(a => a.includes(path.basename(amenaza.ruta)));
+      
+      if (!archivoEnCuarentena) {
+        throw new Error('Archivo no encontrado en cuarentena');
+      }
+      
+      const rutaCompleta = path.join(this.configuracion.directorioCuarentena, archivoEnCuarentena);
+      
+      // Restaurar a ubicación original
+      await fs.promises.copyFile(rutaCompleta, amenaza.ruta);
+      await fs.promises.unlink(rutaCompleta);
+      
+      // Actualizar estado en la base de datos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'UPDATE amenazas SET cuarentena = 0, accion_tomada = ?, estado = ? WHERE id = ?',
+          ['restaurado', 'activo', amenaza.id],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Notificar acción (como una nueva detección)
+      this.sistema.eventBus.publicar('malware:detectado', {
+        id: amenaza.id,
+        tipo: amenaza.tipo,
+        ruta: amenaza.ruta,
+        nivel_riesgo: amenaza.nivel_riesgo,
+        descripcion: `Amenaza restaurada de cuarentena: ${amenaza.descripcion}`,
+        hash_archivo: amenaza.hash_archivo,
+        modulo: 'anti_malware'
+      });
+      
+      return {
+        exito: true,
+        mensaje: `Amenaza restaurada de cuarentena: ${amenaza.tipo} - ${amenaza.ruta}`
+      };
+    } catch (error) {
+      logger.error(`Error al restaurar amenaza de cuarentena: ${error.message}`);
+      return {
+        exito: false,
+        mensaje: `Error al restaurar amenaza de cuarentena: ${error.message}`
+      };
+    }
+  }
+  
+  async actualizarModeloIA() {
+    if (!this.configuracion.modeloIAActivo) {
+      logger.info('Actualización de modelo IA omitida: modelo IA no está activo');
+      return false;
+    }
+    
+    logger.info('Iniciando actualización del modelo de IA...');
+    
+    try {
+      // En una implementación real, aquí descargaríamos y actualizaríamos el modelo
+      // Para esta simulación, simplemente simulamos un reentrenamiento
+      
+      // Simular entrenamiento (pausa)
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      
+      // Simular mejora del modelo
+      this.modeloIA = {
+        predict: (caracteristicas) => {
+          // Simulación de predicción con modelo "mejorado"
+          const riesgos = ['bajo', 'medio', 'alto', 'crítico'];
+          const puntuacion = Math.random(); // Simulación
+          
+          return {
+            puntuacion,
+            riesgo: riesgos[Math.floor(puntuacion * riesgos.length)],
+            esMalware: puntuacion > this.configuracion.umbralDeteccion
+          };
+        }
+      };
+      
+      // Guardar modelo actualizado (simulado)
+      const rutaModelo = path.join(this.configuracion.directorioModelos, 'modelo_malware.json');
+      const fechaActualizacion = new Date().toISOString();
+      fs.writeFileSync(rutaModelo, JSON.stringify({ 
+        tipo: "modelo_simulado",
+        version: "2.0",
+        fecha_actualizacion: fechaActualizacion
+      }));
+      
+      logger.info(`Modelo de IA actualizado correctamente: ${fechaActualizacion}`);
+      return true;
+    } catch (error) {
+      logger.error('Error al actualizar modelo de IA:', error);
+      return false;
+    }
+  }
+  
+  configurar(opciones) {
+    // Actualizar configuración
+    for (const [clave, valor] of Object.entries(opciones)) {
+      if (clave in this.configuracion) {
+        this.configuracion[clave] = valor;
+      }
+    }
+    
+    logger.info('Configuración de AntiMalware actualizada');
+    return this.configuracion;
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      amenazasDetectadas: this.estado.amenazasDetectadas,
+      amenazasResueltas: this.estado.amenazasResueltas,
+      ultimoEscaneo: this.estado.ultimoEscaneo,
+      modeloIAActivo: this.configuracion.modeloIAActivo && this.estado.modeloCargado,
+      versionDefiniciones: this.estado.versionDefiniciones,
+      nivelProteccion: this.configuracion.nivelProteccion,
+      proteccionTiempoReal: this.configuracion.proteccionTiempoReal && this.activo
+    };
+  }
+  
+  async detener() {
+    // Detener protección en tiempo real
+    if (this.watcher) {
+      this.watcher.close();
+      this.watcher = null;
+    }
+    
+    this.activo = false;
+    logger.info(`${this.nombre} detenido`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = AntiMalwearConIA;

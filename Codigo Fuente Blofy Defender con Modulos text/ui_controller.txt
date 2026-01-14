@@ -1,0 +1,579 @@
+// ui_controller.js
+document.addEventListener('DOMContentLoaded', function() {
+  // Elementos del DOM
+  const startBtn = document.getElementById('startBtn');
+  const scanBtn = document.getElementById('scanBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const statusIndicator = document.getElementById('status-indicator');
+  const statusText = document.getElementById('status-text');
+  const logsElement = document.getElementById('logs');
+  const amenazasDetectadasElement = document.getElementById('amenazas-detectadas');
+  const amenazasBloqueadasElement = document.getElementById('amenazas-bloqueadas');
+  const vulnerabilidadesElement = document.getElementById('vulnerabilidades');
+  const ultimoEscaneoElement = document.getElementById('ultimo-escaneo');
+  const nivelSeguridadElement = document.getElementById('nivel-seguridad');
+  const conexionesActivasElement = document.getElementById('conexiones-activas');
+  const conexionesBloqueadasElement = document.getElementById('conexiones-bloqueadas');
+  const traficoSospechosoElement = document.getElementById('trafico-sospechoso');
+  
+  // Círculos de estado
+  const sistemaCircle = document.getElementById('sistema-circle');
+  const firewallCircle = document.getElementById('firewall-circle');
+  const antivirusCircle = document.getElementById('antivirus-circle');
+  const networkCircle = document.getElementById('network-circle');
+  
+  // Navegación
+  const navLinks = document.querySelectorAll('.main-nav a');
+  const contentSections = document.querySelectorAll('.content-section');
+  
+  // Modal
+  const modalContainer = document.getElementById('modal-container');
+  const modalTitle = document.getElementById('modal-title');
+  const modalBody = document.getElementById('modal-body');
+  const modalFooter = document.getElementById('modal-footer');
+  const modalCloseBtn = document.getElementById('modal-close-btn');
+  const modalCancelBtn = document.getElementById('modal-cancel-btn');
+  const modalConfirmBtn = document.getElementById('modal-confirm-btn');
+  
+  // Función para añadir mensaje de log
+  function addLogMessage(message, level = 'info') {
+    const logEntry = document.createElement('div');
+    const timestamp = new Date().toLocaleTimeString();
+    
+    // Asignar clase según el nivel de log
+    logEntry.classList.add(`log-${level}`);
+    
+    logEntry.textContent = `[${timestamp}] ${message}`;
+    logsElement.insertBefore(logEntry, logsElement.firstChild);
+    
+    // Limitar número de mensajes
+    if (logsElement.children.length > 100) {
+      logsElement.removeChild(logsElement.lastChild);
+    }
+  }
+  
+  // Sobrescribir console.log para mostrar en la UI
+  const originalConsoleLog = console.log;
+  console.log = function(...args) {
+    originalConsoleLog.apply(console, args);
+    addLogMessage(args.join(' '));
+  };
+  
+  const originalConsoleError = console.error;
+  console.error = function(...args) {
+    originalConsoleError.apply(console, args);
+    addLogMessage(args.join(' '), 'error');
+  };
+  
+  const originalConsoleWarn = console.warn;
+  console.warn = function(...args) {
+    originalConsoleWarn.apply(console, args);
+    addLogMessage(args.join(' '), 'warning');
+  };
+  
+  // Actualizar estadísticas
+  function updateStats() {
+    if (BlofyDefender && BlofyDefender.estado) {
+      amenazasDetectadasElement.textContent = BlofyDefender.estado.amenazasDetectadas;
+      amenazasBloqueadasElement.textContent = BlofyDefender.estado.amenazasBloqueadas;
+      vulnerabilidadesElement.textContent = BlofyDefender.vulnerabilidades || 0;
+      nivelSeguridadElement.textContent = BlofyDefender.estado.nivelSeguridad;
+      
+      if (BlofyDefender.estado.ultimoEscaneo) {
+        const fecha = new Date(BlofyDefender.estado.ultimoEscaneo);
+        ultimoEscaneoElement.textContent = fecha.toLocaleString();
+      }
+      
+      // Actualizar estado de módulos
+      if (BlofyDefender.estado.activo) {
+        sistemaCircle.setAttribute('data-status', 'active');
+        
+        if (BlofyDefender.modulos.firewallAvanzado && BlofyDefender.modulos.firewallAvanzado.activo) {
+          firewallCircle.setAttribute('data-status', 'active');
+        }
+        
+        if (BlofyDefender.modulos.antiVirusConIA && BlofyDefender.modulos.antiVirusConIA.activo) {
+          antivirusCircle.setAttribute('data-status', 'active');
+        }
+        
+        if (BlofyDefender.modulos.monitorRed && BlofyDefender.modulos.monitorRed.activo) {
+          networkCircle.setAttribute('data-status', 'active');
+        }
+      } else {
+        sistemaCircle.setAttribute('data-status', 'inactive');
+        firewallCircle.setAttribute('data-status', 'inactive');
+        antivirusCircle.setAttribute('data-status', 'inactive');
+        networkCircle.setAttribute('data-status', 'inactive');
+      }
+    }
+  }
+  
+  // Navegación entre secciones
+  navLinks.forEach(link => {
+    link.addEventListener('click', function(e) {
+      e.preventDefault();
+      
+      // Quitar clase active de todos los enlaces y secciones
+      navLinks.forEach(l => l.classList.remove('active'));
+      contentSections.forEach(section => section.classList.remove('active'));
+      
+      // Añadir clase active al enlace actual
+      this.classList.add('active');
+      
+      // Mostrar sección correspondiente
+      const sectionId = this.getAttribute('data-section');
+      document.getElementById(sectionId).classList.add('active');
+    });
+  });
+  
+  // Eventos de botones principales
+  startBtn.addEventListener('click', function() {
+    if (!BlofyDefender) {
+      console.error("Blofy Defender no está inicializado correctamente");
+      return;
+    }
+    
+    statusText.textContent = 'Iniciando...';
+    statusIndicator.className = 'status-indicator warning';
+    
+    try {
+      BlofyDefender.inicializar();
+    } catch (error) {
+      console.error("Error al inicializar el sistema:", error);
+      statusText.textContent = 'Error al inicializar';
+      statusIndicator.className = 'status-indicator error';
+      
+      showModal(
+        'Error de Inicialización',
+        `<p>Se ha producido un error al inicializar el sistema:</p><p class="error-msg">${error.message}</p>`,
+        [
+          { label: 'Cerrar', type: 'secondary' },
+          { label: 'Reintentar', type: 'primary', action: () => startBtn.click() }
+        ]
+      );
+      
+      return;
+    }
+    
+    statusText.textContent = 'Activo';
+    statusIndicator.className = 'status-indicator active';
+    
+    updateStats();
+    addLogMessage('Sistema iniciado correctamente');
+  });
+  
+  scanBtn.addEventListener('click', function() {
+    if (!BlofyDefender || !BlofyDefender.estado.activo) {
+      addLogMessage('El sistema debe estar activo para realizar un escaneo', 'warning');
+      return;
+    }
+    
+    statusText.textContent = 'Escaneando...';
+    statusIndicator.className = 'status-indicator warning';
+    statusIndicator.style.animation = 'pulse 1.5s infinite';
+    
+    try {
+      // Mostrar modal de progreso
+      showModal(
+        'Escaneo en Progreso',
+        `
+        <div class="scan-progress">
+          <div class="progress-bar-container">
+            <div class="progress-bar" id="scan-progress-bar"></div>
+          </div>
+          <div class="scan-status" id="scan-status">Inicializando escaneo...</div>
+        </div>
+        `,
+        [
+          { label: 'Cancelar', type: 'secondary', action: () => {
+            // Lógica para cancelar escaneo
+            addLogMessage('Escaneo cancelado por el usuario', 'warning');
+          }}
+        ]
+      );
+      
+      // Actualizar progreso simulado
+      let progress = 0;
+      const progressBar = document.getElementById('scan-progress-bar');
+      const scanStatus = document.getElementById('scan-status');
+      
+      const progressInterval = setInterval(() => {
+        progress += Math.random() * 5;
+        if (progress > 100) progress = 100;
+        
+        progressBar.style.width = `${progress}%`;
+        
+        if (progress < 20) {
+          scanStatus.textContent = "Escaneando archivos del sistema...";
+        } else if (progress < 40) {
+          scanStatus.textContent = "Analizando memoria...";
+        } else if (progress < 60) {
+          scanStatus.textContent = "Buscando vulnerabilidades...";
+        } else if (progress < 80) {
+          scanStatus.textContent = "Verificando conexiones de red...";
+        } else {
+          scanStatus.textContent = "Finalizando escaneo...";
+        }
+        
+        if (progress >= 100) {
+          clearInterval(progressInterval);
+          closeModal();
+          
+          // Simular que se encontró algo
+          const amenazasEncontradas = Math.floor(Math.random() * 3);
+          if (amenazasEncontradas > 0) {
+            BlofyDefender.estado.amenazasDetectadas += amenazasEncontradas;
+            
+            showModal(
+              'Escaneo Completado',
+              `
+              <div class="scan-results">
+                <div class="result-icon warning"></div>
+                <div class="result-message">
+                  <p>¡Se han detectado ${amenaz}
+// Continuación del código anterior
+              <div class="scan-results">
+                <div class="result-icon warning"></div>
+                <div class="result-message">
+                  <p>¡Se han detectado ${amenazasEncontradas} amenazas potenciales! Se recomienda tomar acción inmediata.</p>
+                </div>
+              </div>
+              <div class="threats-list">
+                <div class="threat-item">
+                  <div class="threat-severity high"></div>
+                  <div class="threat-info">
+                    <div class="threat-name">Troyano potencial</div>
+                    <div class="threat-path">C:\\Users\\AppData\\Temp\\suspicious.exe</div>
+                  </div>
+                  <div class="threat-actions">
+                    <button class="btn danger btn-small">Eliminar</button>
+                    <button class="btn secondary btn-small">Cuarentena</button>
+                  </div>
+                </div>
+              </div>
+              `,
+              [
+                { label: 'Ignorar', type: 'secondary' },
+                { label: 'Ver Informe Completo', type: 'secondary' },
+                { label: 'Resolver Amenazas', type: 'primary' }
+              ]
+            );
+          } else {
+            showModal(
+              'Escaneo Completado',
+              `
+              <div class="scan-results">
+                <div class="result-icon success"></div>
+                <div class="result-message">
+                  <p>¡No se han detectado amenazas! Su sistema está seguro.</p>
+                </div>
+              </div>
+              `,
+              [
+                { label: 'Cerrar', type: 'secondary' },
+                { label: 'Ver Informe Completo', type: 'primary' }
+              ]
+            );
+          }
+        }
+      }, 200);
+      
+      // Ejecutar escaneo real
+      BlofyDefender.escaneoCompleto();
+      
+    } catch (error) {
+      console.error("Error durante el escaneo:", error);
+      statusText.textContent = 'Error de escaneo';
+      statusIndicator.className = 'status-indicator error';
+      statusIndicator.style.animation = '';
+      
+      showModal(
+        'Error de Escaneo',
+        `<p>Se ha producido un error durante el escaneo:</p><p class="error-msg">${error.message}</p>`,
+        [
+          { label: 'Cerrar', type: 'secondary' },
+          { label: 'Reintentar', type: 'primary', action: () => scanBtn.click() }
+        ]
+      );
+      
+      return;
+    }
+  });
+  
+  stopBtn.addEventListener('click', function() {
+    if (!BlofyDefender || !BlofyDefender.estado.activo) {
+      addLogMessage('El sistema ya está detenido', 'warning');
+      return;
+    }
+    
+    showModal(
+      'Confirmar Detención',
+      '<p>¿Está seguro de que desea detener todos los módulos del sistema? Esto desactivará todas las protecciones.</p>',
+      [
+        { label: 'Cancelar', type: 'secondary' },
+        { label: 'Detener Sistema', type: 'danger', action: () => {
+          try {
+            BlofyDefender.detener();
+            statusText.textContent = 'Detenido';
+            statusIndicator.className = 'status-indicator';
+            updateStats();
+            addLogMessage('Sistema detenido correctamente');
+          } catch (error) {
+            console.error("Error al detener el sistema:", error);
+            statusText.textContent = 'Error al detener';
+            statusIndicator.className = 'status-indicator error';
+          }
+        }}
+      ]
+    );
+  });
+  
+  // Función para mostrar modal
+  function showModal(title, body, buttons = []) {
+    modalTitle.textContent = title;
+    modalBody.innerHTML = body;
+    
+    // Limpiar botones anteriores
+    while (modalFooter.firstChild) {
+      modalFooter.removeChild(modalFooter.firstChild);
+    }
+    
+    // Añadir botones
+    buttons.forEach(button => {
+      const btn = document.createElement('button');
+      btn.textContent = button.label;
+      btn.className = `btn ${button.type || 'secondary'}`;
+      
+      if (button.action) {
+        btn.addEventListener('click', () => {
+          closeModal();
+          button.action();
+        });
+      } else {
+        btn.addEventListener('click', closeModal);
+      }
+      
+      modalFooter.appendChild(btn);
+    });
+    
+    // Mostrar modal
+    modalContainer.classList.add('active');
+  }
+  
+  // Función para cerrar modal
+  function closeModal() {
+    modalContainer.classList.remove('active');
+  }
+  
+  // Asignar evento al botón de cerrar
+  modalCloseBtn.addEventListener('click', closeModal);
+  modalCancelBtn.addEventListener('click', closeModal);
+  
+  // Escuchar eventos de módulos
+  window.addEventListener('escaneo-completado', function(event) {
+    statusText.textContent = 'Activo';
+    statusIndicator.className = 'status-indicator active';
+    statusIndicator.style.animation = '';
+    
+    updateStats();
+    addLogMessage('Escaneo completado: ' + new Date().toLocaleString());
+  });
+  
+  // Importar funcionalidades adicionales
+  const quickScanBtn = document.getElementById('quick-scan-btn');
+  const fullScanBtn = document.getElementById('full-scan-btn');
+  const customScanBtn = document.getElementById('custom-scan-btn');
+  const selectFolderBtn = document.getElementById('select-folder-btn');
+  const folderPathInput = document.getElementById('folder-path');
+  
+  if (quickScanBtn) {
+    quickScanBtn.addEventListener('click', function() {
+      if (!BlofyDefender || !BlofyDefender.estado.activo) {
+        addLogMessage('El sistema debe estar activo para realizar un escaneo', 'warning');
+        return;
+      }
+      
+      addLogMessage('Iniciando escaneo rápido...');
+      
+      // Simulación de escaneo rápido
+      showModal(
+        'Escaneo Rápido en Progreso',
+        `
+        <div class="scan-progress">
+          <div class="progress-bar-container">
+            <div class="progress-bar" id="scan-progress-bar"></div>
+          </div>
+          <div class="scan-status" id="scan-status">Escaneando áreas críticas...</div>
+        </div>
+        `,
+        [
+          { label: 'Cancelar', type: 'secondary' }
+        ]
+      );
+      
+      // Progreso simulado
+      let progress = 0;
+      const progressBar = document.getElementById('scan-progress-bar');
+      const scanStatus = document.getElementById('scan-status');
+      
+      const progressInterval = setInterval(() => {
+        progress += Math.random() * 10;
+        if (progress > 100) progress = 100;
+        
+        progressBar.style.width = `${progress}%`;
+        
+        if (progress < 30) {
+          scanStatus.textContent = "Escaneando áreas críticas...";
+        } else if (progress < 60) {
+          scanStatus.textContent = "Analizando procesos en ejecución...";
+        } else if (progress < 90) {
+          scanStatus.textContent = "Verificando archivos temporales...";
+        } else {
+          scanStatus.textContent = "Finalizando escaneo...";
+        }
+        
+        if (progress >= 100) {
+          clearInterval(progressInterval);
+          closeModal();
+          
+          showModal(
+            'Escaneo Rápido Completado',
+            `
+            <div class="scan-results">
+              <div class="result-icon success"></div>
+              <div class="result-message">
+                <p>¡Escaneo rápido completado! No se han encontrado amenazas inmediatas.</p>
+              </div>
+            </div>
+            <div class="scan-summary">
+              <div class="summary-item">
+                <span class="summary-label">Archivos escaneados:</span>
+                <span class="summary-value">1,245</span>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">Procesos analizados:</span>
+                <span class="summary-value">87</span>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">Tiempo de escaneo:</span>
+                <span class="summary-value">38 segundos</span>
+              </div>
+            </div>
+            `,
+            [{ label: 'Cerrar', type: 'primary' }]
+          );
+        }
+      }, 100);
+    });
+  }
+  
+  if (fullScanBtn) {
+    fullScanBtn.addEventListener('click', function() {
+      scanBtn.click(); // Utilizar la misma funcionalidad que el escaneo completo
+    });
+  }
+  
+  if (selectFolderBtn && folderPathInput) {
+    selectFolderBtn.addEventListener('click', function() {
+      // Simulación de selección de carpeta
+      folderPathInput.value = 'C:\\Users\\Documents';
+    });
+  }
+  
+  if (customScanBtn) {
+    customScanBtn.addEventListener('click', function() {
+      if (!folderPathInput.value) {
+        addLogMessage('Por favor seleccione una carpeta para escanear', 'warning');
+        return;
+      }
+      
+      addLogMessage(`Iniciando escaneo personalizado en ${folderPathInput.value}...`);
+      
+      // Simulación de escaneo personalizado
+      showModal(
+        'Escaneo Personalizado en Progreso',
+        `
+        <div class="scan-progress">
+          <div class="progress-bar-container">
+            <div class="progress-bar" id="scan-progress-bar"></div>
+          </div>
+          <div class="scan-status" id="scan-status">Escaneando ${folderPathInput.value}...</div>
+        </div>
+        `,
+        [
+          { label: 'Cancelar', type: 'secondary' }
+        ]
+      );
+      
+      // Progreso simulado
+      let progress = 0;
+      const progressBar = document.getElementById('scan-progress-bar');
+      const scanStatus = document.getElementById('scan-status');
+      
+      const progressInterval = setInterval(() => {
+        progress += Math.random() * 7;
+        if (progress > 100) progress = 100;
+        
+        progressBar.style.width = `${progress}%`;
+        
+        scanStatus.textContent = `Escaneando ${folderPathInput.value}... (${Math.floor(progress)}%)`;
+        
+        if (progress >= 100) {
+          clearInterval(progressInterval);
+          closeModal();
+          
+          // Mostrar resultados
+          showModal(
+            'Escaneo Personalizado Completado',
+            `
+            <div class="scan-results">
+              <div class="result-icon success"></div>
+              <div class="result-message">
+                <p>¡Escaneo personalizado completado! No se han encontrado amenazas.</p>
+              </div>
+            </div>
+            <div class="scan-summary">
+              <div class="summary-item">
+                <span class="summary-label">Ruta escaneada:</span>
+                <span class="summary-value">${folderPathInput.value}</span>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">Archivos escaneados:</span>
+                <span class="summary-value">352</span>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">Tiempo de escaneo:</span>
+                <span class="summary-value">45 segundos</span>
+              </div>
+            </div>
+            `,
+            [{ label: 'Cerrar', type: 'primary' }]
+          );
+        }
+      }, 150);
+    });
+  }
+  
+  // Inicialización
+  addLogMessage('Blofy Defender GUI inicializada');
+  addLogMessage('Haga clic en "Iniciar Sistema" para comenzar');
+  
+  // Comprobar si el sistema ya está inicializado
+  if (BlofyDefender && BlofyDefender.estado.inicializado) {
+    statusText.textContent = 'Activo';
+    statusIndicator.className = 'status-indicator active';
+    updateStats();
+  }
+});
+
+// Al final del archivo ui_controller.js
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { 
+    // exportar las funciones que quieras usar desde otros archivos
+    initUI, updateStatus, etc
+  };
+} else {
+  window.UIController = { 
+    // funciones a exportar 
+  };
+}

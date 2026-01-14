@@ -1,0 +1,1036 @@
+// modules.js
+// Este archivo contiene todos los módulos del sistema BlofyDefender
+
+// Clase base para todos los módulos
+class ModuloBase {
+  constructor(nombre) {
+    this.nombre = nombre;
+    this.activo = false;
+    this.fechaInicio = null;
+    this.configuracion = {};
+  }
+  
+  inicializar() {
+    this.activo = true;
+    this.fechaInicio = new Date().toISOString();
+    console.log(`Módulo ${this.nombre} inicializado correctamente`);
+    return true;
+  }
+  
+  detener() {
+    this.activo = false;
+    console.log(`Módulo ${this.nombre} detenido correctamente`);
+    return true;
+  }
+  
+  obtenerEstado() {
+    return {
+      nombre: this.nombre,
+      activo: this.activo,
+      fechaInicio: this.fechaInicio
+    };
+  }
+  
+  configurar(opciones) {
+    this.configuracion = { ...this.configuracion, ...opciones };
+    console.log(`Configuración actualizada para ${this.nombre}`);
+    return true;
+  }
+}
+
+// FirewallAvanzado
+class FirewallAvanzado extends ModuloBase {
+  constructor() {
+    super('Firewall Avanzado');
+    this.reglas = [];
+    this.conexionesActivas = [];
+    this.modoBloqueo = 'inteligente'; // inteligente, estricto, permisivo
+    this.listaBlanca = [];
+    this.listaNegra = [];
+    this.configuracion = {
+      registrarConexiones: true,
+      notificarBloqueos: true,
+      permitirSalientes: true
+    };
+  }
+  
+  inicializar() {
+    super.inicializar();
+    this.cargarReglasPredeterminadas();
+    this.iniciarMonitoreoConexiones();
+    return true;
+  }
+  
+  cargarReglasPredeterminadas() {
+    // Reglas básicas de seguridad
+    this.reglas = [
+      {
+        id: 'fw-001',
+        nombre: 'Bloquear tráfico sospechoso',
+        descripcion: 'Bloquea cualquier tráfico que muestre patrones sospechosos',
+        accion: 'bloquear',
+        condicion: 'trafico_sospechoso === true',
+        prioridad: 1,
+        activa: true
+      },
+      {
+        id: 'fw-002',
+        nombre: 'Permitir HTTPS saliente',
+        descripcion: 'Permite conexiones HTTPS salientes',
+        accion: 'permitir',
+        condicion: 'protocolo === "https" && direccion === "saliente"',
+        prioridad: 2,
+        activa: true
+      },
+      {
+        id: 'fw-003',
+        nombre: 'Bloquear telnet',
+        descripcion: 'Bloquea todo tráfico telnet por inseguro',
+        accion: 'bloquear',
+        condicion: 'protocolo === "telnet"',
+        prioridad: 1,
+        activa: true
+      }
+    ];
+    
+    console.log(`${this.reglas.length} reglas de firewall cargadas`);
+  }
+  
+  iniciarMonitoreoConexiones() {
+    console.log('Iniciando monitoreo de conexiones de red');
+    
+    // Simulación de monitoreo
+    if (typeof window !== 'undefined') {
+      this.monitorInterval = setInterval(() => {
+        if (!this.activo) return;
+        
+        // Simular nueva conexión
+        const nuevaConexion = this.simularConexion();
+        
+        // Evaluar la conexión
+        const resultado = this.evaluarConexion(nuevaConexion);
+        
+        if (resultado.permitida) {
+          if (this.configuracion.registrarConexiones) {
+            this.conexionesActivas.push(nuevaConexion);
+            
+            // Limpiar conexiones antiguas
+            if (this.conexionesActivas.length > 100) {
+              this.conexionesActivas.shift();
+            }
+          }
+        } else {
+          console.log(`Conexión bloqueada: ${nuevaConexion.ip}:${nuevaConexion.puerto} (${resultado.mensaje})`);
+          
+          // Notificar a través del sistema de eventos
+          if (this.configuracion.notificarBloqueos) {
+            if (typeof window.dispatchEvent === 'function') {
+              const evento = new CustomEvent('amenaza:bloqueada', {
+                detail: {
+                  tipo: 'conexión sospechosa',
+                  detalles: `IP: ${nuevaConexion.ip}, Puerto: ${nuevaConexion.puerto}, Protocolo: ${nuevaConexion.protocolo}`,
+                  regla: resultado.regla
+                }
+              });
+              window.dispatchEvent(evento);
+            }
+            
+            // Incrementar contador global
+            if (window.BlofyDefender && window.BlofyDefender.estado) {
+              window.BlofyDefender.estado.amenazasBloqueadas++;
+            }
+          }
+        }
+      }, 10000); // Cada 10 segundos
+    }
+  }
+  
+  evaluarConexion(conexion) {
+    if (!this.activo) {
+      return { permitida: true, mensaje: "Firewall inactivo" };
+    }
+    
+    // Verificar lista negra
+    if (this.listaNegra.includes(conexion.ip)) {
+      return { permitida: false, mensaje: "IP en lista negra" };
+    }
+    
+    // Verificar lista blanca
+    if (this.listaBlanca.includes(conexion.ip)) {
+      return { permitida: true, mensaje: "IP en lista blanca" };
+    }
+    
+    // Evaluar reglas activas
+    const reglasActivas = this.reglas
+      .filter(r => r.activa)
+      .sort((a, b) => a.prioridad - b.prioridad);
+    
+    for (const regla of reglasActivas) {
+      const condicionCumplida = this.evaluarCondicion(regla.condicion, conexion);
+      
+      if (condicionCumplida) {
+        if (regla.accion === 'bloquear') {
+          return { permitida: false, regla: regla.id, mensaje: regla.nombre };
+        } else if (regla.accion === 'permitir') {
+          return { permitida: true, regla: regla.id, mensaje: regla.nombre };
+        }
+      }
+    }
+    
+    // Política predeterminada según el modo
+    if (this.modoBloqueo === 'estricto') {
+      return { permitida: false, mensaje: "Política predeterminada (modo estricto)" };
+    } else {
+      return { permitida: true, mensaje: "Política predeterminada" };
+    }
+  }
+  
+  evaluarCondicion(condicion, conexion) {
+    try {
+      // Simulación de evaluación de condición
+      const trafico_sospechoso = Math.random() < 0.2;
+      const protocolo = conexion.protocolo;
+      const direccion = conexion.direccion;
+      
+      // Evaluación simplificada
+      return eval(condicion);
+    } catch (error) {
+      console.error(`Error al evaluar condición "${condicion}":`, error);
+      return false;
+    }
+  }
+  
+  simularConexion() {
+    // Generar una IP aleatoria
+    const ip = `${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`;
+    
+    // Puertos comunes
+    const puertosComunes = [80, 443, 22, 21, 25, 3306, 3389, 8080];
+    
+    // Protocolos
+    const protocolos = ['http', 'https', 'ftp', 'ssh', 'smtp', 'rdp'];
+    
+    return {
+      ip,
+      puerto: puertosComunes[Math.floor(Math.random() * puertosComunes.length)],
+      protocolo: protocolos[Math.floor(Math.random() * protocolos.length)],
+      direccion: Math.random() > 0.5 ? 'entrante' : 'saliente',
+      timestamp: new Date().toISOString()
+    };
+  }
+  
+  detener() {
+    if (this.monitorInterval) {
+      clearInterval(this.monitorInterval);
+    }
+    return super.detener();
+  }
+}
+
+// AntiVirusConIA
+class AntiVirusConIA extends ModuloBase {
+  constructor() {
+    super('Antivirus con IA');
+    this.definicionesVirus = [];
+    this.cuarentena = [];
+    this.ultimoEscaneo = null;
+    this.configuracion = {
+      escaneoTiempoReal: true,
+      usarIA: true,
+      analizarArchivosComprimidos: true,
+      cuarentenaAutomatica: true
+    };
+  }
+  
+  inicializar() {
+    super.inicializar();
+    this.cargarDefiniciones();
+    
+    if (this.configuracion.escaneoTiempoReal) {
+      this.iniciarProteccionTiempoReal();
+    }
+    
+    return true;
+  }
+  
+  cargarDefiniciones() {
+    console.log('Cargando definiciones de virus...');
+    // Simulación de carga de definiciones
+    setTimeout(() => {
+      console.log('Definiciones de virus actualizadas correctamente');
+      this.definicionesVirus = {
+        firmas: 2500000,
+        heuristicas: 1500,
+        fechaActualizacion: new Date().toISOString()
+      };
+    }, 1500);
+  }
+  
+  iniciarProteccionTiempoReal() {
+    console.log('Iniciando protección en tiempo real...');
+    // Aquí iría la lógica real
+  }
+  
+  escanearSistema() {
+    return new Promise(async (resolve, reject) => {
+      try {
+        console.log('Iniciando escaneo del sistema...');
+        
+        this.ultimoEscaneo = new Date().toISOString();
+        
+        // Intentar usar la API del sistema si está disponible
+        if (typeof window !== 'undefined' && window.electronAPI) {
+          try {
+            const resultado = await window.electronAPI.systemOperation('scanSystem');
+            console.log('Escaneo completado mediante API del sistema');
+            console.log(`Se escanearon ${resultado.data.scannedFiles} archivos`);
+            
+            if (resultado.data.suspiciousFiles.length > 0) {
+              console.log(`Se encontraron ${resultado.data.suspiciousFiles.length} archivos sospechosos`);
+              
+              // Actualizar contador global
+              if (window.BlofyDefender && window.BlofyDefender.estado) {
+                window.BlofyDefender.estado.amenazasDetectadas += resultado.data.suspiciousFiles.length;
+              }
+            }
+            
+            resolve(resultado.data);
+          } catch (error) {
+            console.warn('Error al escanear usando la API del sistema:', error.message);
+            // Continuar con escaneo simulado
+          }
+        }
+        
+        // Escaneo simulado
+        setTimeout(() => {
+          const amenazasDetectadas = Math.random() > 0.7 ? Math.floor(Math.random() * 3) + 1 : 0;
+          
+          if (amenazasDetectadas > 0) {
+            console.log(`Se encontraron ${amenazasDetectadas} amenazas potenciales`);
+            
+            // Actualizar contador global
+            if (window.BlofyDefender && window.BlofyDefender.estado) {
+              window.BlofyDefender.estado.amenazasDetectadas += amenazasDetectadas;
+            }
+          } else {
+            console.log('No se encontraron amenazas');
+          }
+          
+          resolve({
+            archivosEscaneados: Math.floor(Math.random() * 50000) + 10000,
+            amenazasDetectadas: amenazasDetectadas,
+            duracion: Math.floor(Math.random() * 120) + 30, // segundos
+            completado: true
+          });
+        }, 3000);
+      } catch (error) {
+        console.error('Error durante el escaneo:', error);
+        reject(error);
+      }
+    });
+  }
+  
+  ponerEnCuarentena(archivo) {
+    console.log(`Poniendo archivo en cuarentena: ${archivo}`);
+    this.cuarentena.push({
+      archivo: archivo,
+      fecha: new Date().toISOString(),
+      hash: this.generarHash()
+    });
+    return true;
+  }
+  
+  generarHash() {
+    // Simular hash
+    return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+  }
+  
+  detener() {
+    // Detener protección en tiempo real
+    console.log('Deteniendo protección en tiempo real...');
+    return super.detener();
+  }
+}
+
+// AnalizadorVulnerabilidades
+class AnalizadorVulnerabilidades extends ModuloBase {
+  constructor() {
+    super('Analizador de Vulnerabilidades');
+    this.vulnerabilidadesEncontradas = [];
+    this.ultimoEscaneo = null;
+    this.configuracion = {
+      escanearSoftware: true,
+      escanearSistemaOperativo: true,
+      escanearRed: true
+    };
+  }
+  
+  inicializar() {
+    super.inicializar();
+    return true;
+  }
+  
+  escanearSistema() {
+    return new Promise((resolve, reject) => {
+      try {
+        console.log('Analizando vulnerabilidades del sistema...');
+        
+        this.ultimoEscaneo = new Date().toISOString();
+        
+        // Simulación de escaneo
+        setTimeout(() => {
+          const vulnerabilidadesDetectadas = Math.floor(Math.random() * 5);
+          
+          if (vulnerabilidadesDetectadas > 0) {
+            console.log(`Se encontraron ${vulnerabilidadesDetectadas} vulnerabilidades potenciales`);
+            
+            // Crear vulnerabilidades aleatorias
+            const tipos = ['Software desactualizado', 'Puerto abierto', 'Configuración insegura', 'Credenciales débiles'];
+            const niveles = ['baja', 'media', 'alta', 'crítica'];
+            
+            for (let i = 0; i < vulnerabilidadesDetectadas; i++) {
+              const vulnerabilidad = {
+                id: `vuln-${Date.now()}-${i}`,
+                tipo: tipos[Math.floor(Math.random() * tipos.length)],
+                descripcion: `Vulnerabilidad ${i+1} detectada`,
+                nivel: niveles[Math.floor(Math.random() * niveles.length)],
+                fechaDeteccion: new Date().toISOString()
+              };
+              
+              this.vulnerabilidadesEncontradas.push(vulnerabilidad);
+              
+              // Notificar mediante eventos
+              if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+                const evento = new CustomEvent('vulnerabilidad:encontrada', {
+                  detail: vulnerabilidad
+                });
+                window.dispatchEvent(evento);
+              }
+            }
+            
+            // Actualizar contador global
+            if (window.BlofyDefender) {
+              window.BlofyDefender.vulnerabilidades = (window.BlofyDefender.vulnerabilidades || 0) + vulnerabilidadesDetectadas;
+            }
+          } else {
+            console.log('No se encontraron vulnerabilidades');
+          }
+          
+          resolve({
+            vulnerabilidadesDetectadas,
+            completado: true
+          });
+        }, 2500);
+      } catch (error) {
+        console.error('Error durante el análisis de vulnerabilidades:', error);
+        reject(error);
+      }
+    });
+  }
+}
+
+// MonitorRed
+class MonitorRed extends ModuloBase {
+  constructor() {
+    super('Monitor de Red');
+    this.conexiones = [];
+    this.traficoSospechoso = 0;
+    this.configuracion = {
+      analisisTrafico: true,
+      deteccionIntrusiones: true,
+      bloqueoAutomatico: true
+    };
+  }
+  
+  inicializar() {
+    super.inicializar();
+    this.iniciarMonitoreo();
+    return true;
+  }
+  
+  iniciarMonitoreo() {
+    console.log('Iniciando monitoreo de red...');
+    
+    // Simulación de monitoreo
+    if (typeof window !== 'undefined') {
+      this.monitorInterval = setInterval(() => {
+        if (!this.activo) return;
+        
+        // Intentar usar la API del sistema si está disponible
+        if (window.electronAPI) {
+          window.electronAPI.systemOperation('monitorNetwork')
+            .then(result => {
+              if (result.success) {
+                const datos = result.data;
+                console.log(`Conexiones activas: ${datos.totalConnections}`);
+                
+                // Actualizar elementos de UI si existen
+                const conexionesActivasElement = document.getElementById('conexiones-activas');
+                if (conexionesActivasElement) {
+                  conexionesActivasElement.textContent = datos.totalConnections;
+                }
+              }
+            })
+            .catch(error => {
+              console.warn('Error al monitorear la red:', error);
+            });
+        }
+      }, 30000); // Cada 30 segundos
+    }
+  }
+  
+  analizarTrafico() {
+    return new Promise((resolve, reject) => {
+      try {
+        console.log('Analizando tráfico de red...');
+        
+        // Simulación de análisis
+        setTimeout(() => {
+          const conexionesActivas = Math.floor(Math.random() * 20) + 5;
+          const conexionesSospechosas = Math.random() > 0.7 ? Math.floor(Math.random() * 3) : 0;
+          
+          if (conexionesSospechosas > 0) {
+            console.log(`Detectadas ${conexionesSospechosas} conexiones sospechosas`);
+            this.traficoSospechoso += conexionesSospechosas;
+            
+            // Actualizar elemento de UI si existe
+            const traficoSospechosoElement = document.getElementById('trafico-sospechoso');
+            if (traficoSospechosoElement) {
+              traficoSospechosoElement.textContent = this.traficoSospechoso;
+            }
+          }
+          
+          // Actualizar elemento de UI si existe
+          const conexionesActivasElement = document.getElementById('conexiones-activas');
+          if (conexionesActivasElement) {
+            conexionesActivasElement.textContent = conexionesActivas;
+          }
+          
+          resolve({
+            conexionesActivas,
+            conexionesSospechosas,
+            completado: true
+          });
+        }, 2000);
+      } catch (error) {
+        console.error('Error durante el análisis de tráfico:', error);
+        reject(error);
+      }
+    });
+  }
+  
+  detener() {
+    if (this.monitorInterval) {
+      clearInterval(this.monitorInterval);
+    }
+    return super.detener();
+  }
+}
+
+// BovedaContraseñas
+class BovedaContraseñas extends ModuloBase {
+  constructor() {
+    super('Bóveda de Contraseñas');
+    this.contraseñas = [];
+    this.contraseñaMaestra = null;
+    this.desbloqueada = false;
+    this.configuracion = {
+      tiempoInactividad: 5, // minutos
+      cifradoFuerte: true,
+      generarContraseguras: true
+    };
+  }
+  
+  inicializar() {
+    super.inicializar();
+    
+    // Cargar contraseñas cifradas si existen
+    this.cargarContraseñas();
+    
+    return true;
+  }
+  
+  cargarContraseñas() {
+    console.log('Cargando bóveda de contraseñas...');
+    
+    // En una implementación real, esto cargaría desde almacenamiento local cifrado
+    // Aquí simulamos algunas contraseñas para demostración
+    this.contraseñas = [
+      {
+        id: 'pwd-001',
+        sitio: 'ejemplo.com',
+        usuario: 'usuario1',
+        contraseña: '••••••••••••',
+        notas: 'Cuenta principal',
+        fechaCreacion: new Date().toISOString()
+      },
+      {
+        id: 'pwd-002',
+        sitio: 'banco.ejemplo.com',
+        usuario: 'cliente123',
+        contraseña: '••••••••••••••••',
+        notas: 'Cuenta bancaria',
+        fechaCreacion: new Date().toISOString()
+      }
+    ];
+  }
+  
+  desbloquear(contraseñaMaestra) {
+    if (!contraseñaMaestra) {
+      throw new Error('Se requiere contraseña maestra');
+    }
+    
+    // En una implementación real, verificaríamos el hash
+    // Aquí simulamos verificación
+    if (contraseñaMaestra === 'admin' || contraseñaMaestra.length >= 8) {
+      this.desbloqueada = true;
+      console.log('Bóveda desbloqueada correctamente');
+      return true;
+    } else {
+      console.error('Contraseña maestra incorrecta');
+      return false;
+    }
+  }
+  
+  bloquear() {
+    this.desbloqueada = false;
+    console.log('Bóveda bloqueada');
+    return true;
+  }
+  
+  agregarContraseña(datos) {
+    if (!this.desbloqueada) {
+      throw new Error('La bóveda está bloqueada');
+    }
+    
+    const nuevaContraseña = {
+      id: `pwd-${Date.now()}`,
+      sitio: datos.sitio,
+      usuario: datos.usuario,
+      contraseña: datos.contraseña,
+      notas: datos.notas || '',
+      fechaCreacion: new Date().toISOString()
+    };
+    
+    this.contraseñas.push(nuevaContraseña);
+    console.log(`Contraseña agregada para ${datos.sitio}`);
+    
+    return nuevaContraseña.id;
+  }
+  
+  obtenerContraseña(id) {
+    if (!this.desbloqueada) {
+      throw new Error('La bóveda está bloqueada');
+    }
+    
+    const contraseña = this.contraseñas.find(p => p.id === id);
+    
+    if (!contraseña) {
+      throw new Error('Contraseña no encontrada');
+    }
+    
+    // En una implementación real, descifraríamos la contraseña
+    
+    return {
+      ...contraseña,
+      contraseña: 'ContraseñaSegura123!'  // Simulamos acceso a la contraseña real
+    };
+  }
+  
+  generarContraseña(longitud = 16, opciones = {}) {
+    const caracteresMinusculas = 'abcdefghijklmnopqrstuvwxyz';
+    const caracteresMayusculas = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const caracteresNumeros = '0123456789';
+    const caracteresEspeciales = '!@#$%^&*()_+-=[]{}|;:,.<>?';
+    
+    // Opciones por defecto
+    const config = {
+      usarMayusculas: true,
+      usarNumeros: true,
+      usarEspeciales: true,
+      ...opciones
+    };
+    
+    // Construir conjunto de caracteres
+    let caracteres = caracteresMinusculas;
+    
+    if (config.usarMayusculas) caracteres += caracteresMayusculas;
+    if (config.usarNumeros) caracteres += caracteresNumeros;
+    if (config.usarEspeciales) caracteres += caracteresEspeciales;
+    
+    // Generar contraseña
+    let contraseña = '';
+    for (let i = 0; i < longitud; i++) {
+      const indiceAleatorio = Math.floor(Math.random() * caracteres.length);
+      contraseña += caracteres.charAt(indiceAleatorio);
+    }
+    
+    return contraseña;
+  }
+  
+  detener() {
+    this.bloquear();
+    return super.detener();
+  }
+}
+
+// SistemaAutenticacion con QR
+class AutenticacionQR extends ModuloBase {
+  constructor() {
+    super('Autenticación QR');
+    this.codigosGenerados = [];
+    this.configuracion = {
+      duracionCodigos: 30, // segundos
+      tamaño: 200, // píxeles
+      incluirLogo: true,
+      nivelCorreccion: 'M' // L, M, Q, H
+    };
+  }
+  
+  inicializar() {
+    super.inicializar();
+    return true;
+  }
+  
+  generarCodigoQR(datos, opciones = {}) {
+    return new Promise((resolve, reject) => {
+      try {
+        console.log('Generando código QR...');
+        
+        // En una implementación real, utilizaríamos una biblioteca como qrcode.js
+        // Aquí simulamos la generación
+        
+        const nuevoQR = {
+          id: `qr-${Date.now()}`,
+          datos: datos,
+          fechaCreacion: new Date().toISOString(),
+          fechaExpiracion: new Date(Date.now() + this.configuracion.duracionCodigos * 1000).toISOString()
+        };
+        
+        this.codigosGenerados.push(nuevoQR);
+        
+        // Simulamos tener la imagen en base64
+        setTimeout(() => {
+          nuevoQR.imagenBase64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA..."; // Truncado por brevedad
+          resolve(nuevoQR);
+        }, 500);
+      } catch (error) {
+        console.error('Error generando código QR:', error);
+        reject(error);
+      }
+    });
+  }
+  
+  verificarCodigoQR(id) {
+    const codigo = this.codigosGenerados.find(c => c.id === id);
+    
+    if (!codigo) {
+      return { valido: false, mensaje: 'Código QR no encontrado' };
+    }
+    
+    const ahora = new Date();
+    const expiracion = new Date(codigo.fechaExpiracion);
+    
+    if (ahora > expiracion) {
+      return { valido: false, mensaje: 'Código QR expirado' };
+    }
+    
+    return { valido: true, datos: codigo.datos };
+  }
+}
+
+// DocumentoSeguro
+class DocumentoSeguro extends ModuloBase {
+  constructor() {
+    super('Protección de Documentos');
+    this.documentosProtegidos = [];
+    this.configuracion = {
+      cifradoFuerte: true,
+      firmaDigital: true,
+      marcaDeAgua: true
+    };
+  }
+  
+  inicializar() {
+    super.inicializar();
+    return true;
+  }
+  
+  protegerDocumento(rutaDocumento, contraseña, opciones = {}) {
+    return new Promise((resolve, reject) => {
+      try {
+        console.log(`Protegiendo documento: ${rutaDocumento}`);
+        
+        // En una implementación real, cifraríamos el documento
+        // Aquí simulamos el proceso
+        
+        const nuevoDocumento = {
+          id: `doc-${Date.now()}`,
+          rutaOriginal: rutaDocumento,
+          rutaProtegida: `${rutaDocumento}.protected`,
+          fechaProteccion: new Date().toISOString(),
+          opciones: {
+            cifrado: true,
+            firmado: options.firmar || this.configuracion.firmaDigital,
+            marcaAgua: options.marcaAgua || this.configuracion.marcaDeAgua
+          }
+        };
+        
+        this.documentosProtegidos.push(nuevoDocumento);
+        
+        // Intentar usar la API del sistema si está disponible
+        if (typeof window !== 'undefined' && window.electronAPI) {
+          window.electronAPI.systemOperation('encryptFile', { filePath: rutaDocumento, password: contraseña })
+            .then(result => {
+              if (result.success) {
+                console.log(`Documento protegido: ${result.data.encryptedPath}`);
+                resolve({
+                  ...nuevoDocumento,
+                  rutaProtegida: result.data.encryptedPath
+                });
+              } else {
+                throw new Error(result.error);
+              }
+            })
+            .catch(error => {
+              console.error('Error al proteger documento:', error);
+              reject(error);
+            });
+        } else {
+          // Simulación
+          setTimeout(() => {
+            console.log(`Documento protegido: ${nuevoDocumento.rutaProtegida}`);
+            resolve(nuevoDocumento);
+          }, 1000);
+        }
+      } catch (error) {
+        console.error('Error al proteger documento:', error);
+        reject(error);
+      }
+    });
+  }
+  
+  abrirDocumentoProtegido(rutaDocumento, contraseña) {
+    return new Promise((resolve, reject) => {
+      try {
+        console.log(`Abriendo documento protegido: ${rutaDocumento}`);
+        
+        // Intentar usar la API del sistema si está disponible
+        if (typeof window !== 'undefined' && window.electronAPI) {
+          window.electronAPI.systemOperation('decryptFile', { filePath: rutaDocumento, password: contraseña })
+            .then(result => {
+              if (result.success) {
+                console.log(`Documento desprotegido: ${result.data.decryptedPath}`);
+                resolve({
+                  rutaOriginal: rutaDocumento,
+                  rutaDesprotegida: result.data.decryptedPath
+                });
+              } else {
+                throw new Error(result.error);
+              }
+            })
+            .catch(error => {
+              console.error('Error al abrir documento:', error);
+              reject(error);
+            });
+        } else {
+          // Simulación
+          setTimeout(() => {
+            const rutaDesprotegida = rutaDocumento.replace('.protected', '.decrypted');
+            console.log(`Documento desprotegido: ${rutaDesprotegida}`);
+            resolve({
+              rutaOriginal: rutaDocumento,
+              rutaDesprotegida
+            });
+          }, 1000);
+        }
+      } catch (error) {
+        console.error('Error al abrir documento:', error);
+        reject(error);
+      }
+    });
+  }
+}
+
+// Integración de todos los módulos con BlofyDefender
+const BlofyDefender = {
+  version: '1.0.0',
+  nombre: 'Blofy Defender',
+  desarrollador: 'Equipo Seguridad Blofy',
+  fechaCreacion: new Date().toISOString(),
+  
+  // Módulos inicialmente vacíos
+  modulos: {},
+  
+  // Estado del sistema
+  estado: {
+    activo: false,
+    inicializado: false,
+    ultimoEscaneo: null,
+    amenazasDetectadas: 0,
+    amenazasBloqueadas: 0,
+    nivelSeguridad: 'alto'
+  },
+  
+  // Vulnerabilidades encontradas
+  vulnerabilidades: 0,
+  
+  // Sistema de eventos
+  eventBus: {
+    eventos: {},
+    
+    suscribir: function(evento, callback) {
+      if (!this.eventos[evento]) {
+        this.eventos[evento] = [];
+      }
+      this.eventos[evento].push(callback);
+    },
+    
+    publicar: function(evento, datos) {
+      if (!this.eventos[evento]) {
+        return;
+      }
+      this.eventos[evento].forEach(callback => callback(datos));
+    }
+  },
+  
+  // Inicializar sistema
+  inicializar: function() {
+    console.log(`Iniciando ${this.nombre} v${this.version}...`);
+    
+    // Inicializar módulos
+    this.modulos.firewallAvanzado = new FirewallAvanzado();
+    this.modulos.antiVirusIA = new AntiVirusConIA();
+    this.modulos.analizadorVulnerabilidades = new AnalizadorVulnerabilidades();
+    this.modulos.monitorRed = new MonitorRed();
+    this.modulos.bovedaContraseñas = new BovedaContraseñas();
+    this.modulos.autenticacionQR = new AutenticacionQR();
+    this.modulos.documentoSeguro = new DocumentoSeguro();
+    
+    // Inicializar cada módulo
+    for (const [nombre, modulo] of Object.entries(this.modulos)) {
+      if (modulo && typeof modulo.inicializar === 'function') {
+        console.log(`Inicializando módulo: ${nombre}`);
+        modulo.inicializar();
+      }
+    }
+    
+    // Configurar eventos
+    this.configurarEventos();
+    
+    // Cambiar estado
+    this.estado.inicializado = true;
+    this.estado.activo = true;
+    this.estado.ultimoEscaneo = new Date().toISOString();
+    
+    console.log(`${this.nombre} inicializado correctamente.`);
+    return true;
+  },
+  
+  // Configurar eventos
+  configurarEventos: function() {
+    // Registrar eventos en window si estamos en navegador
+    if (typeof window !== 'undefined') {
+      window.addEventListener('amenaza:detectada', (evento) => {
+        this.estado.amenazasDetectadas++;
+        console.log(`[ALERTA] Amenaza detectada: ${evento.detail.tipo} - ${evento.detail.detalles}`);
+      });
+      
+      window.addEventListener('amenaza:bloqueada', (evento) => {
+        this.estado.amenazasBloqueadas++;
+        console.log(`[INFO] Amenaza bloqueada: ${evento.detail.tipo} - ${evento.detail.detalles}`);
+      });
+      
+      window.addEventListener('vulnerabilidad:encontrada', (evento) => {
+        this.vulnerabilidades++;
+        console.log(`[ALERTA] Vulnerabilidad encontrada: ${evento.detail.nivel} - ${evento.detail.descripcion}`);
+      });
+    }
+  },
+  
+  // Realizar escaneo completo
+  escaneoCompleto: function() {
+    if (!this.estado.activo) {
+      console.log('El sistema debe estar activo para realizar un escaneo');
+      return false;
+    }
+    
+    console.log('Iniciando escaneo completo del sistema...');
+    
+    // Ejecutar escaneos de diferentes módulos
+    Promise.all([
+      this.modulos.antiVirusIA.escanearSistema(),
+      this.modulos.analizadorVulnerabilidades.escanearSistema(),
+      this.modulos.monitorRed.analizarTrafico()
+    ])
+    .then(resultados => {
+      // Actualizar estadísticas
+      this.estado.ultimoEscaneo = new Date().toISOString();
+      
+      console.log('Escaneo completo finalizado');
+      
+      // Disparar evento para la UI
+      if (typeof window !== 'undefined') {
+        const evento = new CustomEvent('escaneo-completado', {
+          detail: {
+            amenazasDetectadas: this.estado.amenazasDetectadas,
+            amenazasBloqueadas: this.estado.amenazasBloqueadas,
+            ultimoEscaneo: this.estado.ultimoEscaneo,
+            vulnerabilidades: this.vulnerabilidades
+          }
+        });
+        window.dispatchEvent(evento);
+      }
+    })
+    .catch(error => {
+      console.error('Error durante el escaneo:', error);
+    });
+    
+    return true;
+  },
+  
+  // Detener sistema
+  detener: function() {
+    if (!this.estado.activo) {
+      console.log('El sistema ya está detenido');
+      return false;
+    }
+    
+    console.log('Deteniendo todos los módulos...');
+    
+    // Detener cada módulo
+    for (const [nombre, modulo] of Object.entries(this.modulos)) {
+      if (modulo && typeof modulo.detener === 'function') {
+        console.log(`Deteniendo módulo: ${nombre}`);
+        modulo.detener();
+      }
+    }
+    
+    this.estado.activo = false;
+    console.log(`${this.nombre} detenido correctamente.`);
+    return true;
+  },
+  
+  // Obtener estado del sistema
+  obtenerEstado: function() {
+    return {
+      ...this.estado,
+      vulnerabilidades: this.vulnerabilidades,
+      modulosActivos: Object.entries(this.modulos)
+        .filter(([_, modulo]) => modulo && modulo.activo)
+        .map(([nombre]) => nombre)
+    };
+  }
+};
+
+// Exponer para el navegador
+if (typeof window !== 'undefined') {
+  window.BlofyDefender = BlofyDefender;
+  window.FirewallAvanzado = FirewallAvanzado;
+  window.AntiVirusConIA = AntiVirusConIA;
+  window.AnalizadorVulnerabilidades = AnalizadorVulnerabilidades;
+  window.MonitorRed = MonitorRed;
+  window.BovedaContraseñas = BovedaContraseñas;
+  window.AutenticacionQR = AutenticacionQR;
+  window.DocumentoSeguro = DocumentoSeguro;
+}

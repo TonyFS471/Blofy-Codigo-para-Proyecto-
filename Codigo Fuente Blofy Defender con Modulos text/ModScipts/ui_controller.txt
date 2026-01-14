@@ -1,0 +1,188 @@
+// src/ui_controller.js
+document.addEventListener('DOMContentLoaded', () => {
+  // Navigation handling
+  const navLinks = document.querySelectorAll('.main-nav a');
+  const sections = document.querySelectorAll('.content-section');
+  
+  navLinks.forEach(link => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      
+      // Remove active class from all links and sections
+      navLinks.forEach(l => l.classList.remove('active'));
+      sections.forEach(s => s.classList.remove('active'));
+      
+      // Add active class to clicked link
+      link.classList.add('active');
+      
+      // Show corresponding section
+      const sectionId = link.getAttribute('data-section');
+      document.getElementById(sectionId).classList.add('active');
+    });
+  });
+  
+  // DOM elements
+  const startBtn = document.getElementById('startBtn');
+  const scanBtn = document.getElementById('scanBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const statusIndicator = document.getElementById('status-indicator');
+  const statusText = document.getElementById('status-text');
+  const logsElement = document.getElementById('logs');
+  const amenazasDetectadasElement = document.getElementById('amenazas-detectadas');
+  const amenazasBloqueadasElement = document.getElementById('amenazas-bloqueadas');
+  const ultimoEscaneoElement = document.getElementById('ultimo-escaneo');
+  const nivelSeguridadElement = document.getElementById('nivel-seguridad');
+  
+  // Add log message function
+  function addLogMessage(message) {
+    const logEntry = document.createElement('div');
+    const timestamp = new Date().toLocaleTimeString();
+    logEntry.textContent = `[${timestamp}] ${message}`;
+    logsElement.insertBefore(logEntry, logsElement.firstChild);
+    
+    // Max log entries
+    if (logsElement.children.length > 100) {
+      logsElement.removeChild(logsElement.lastChild);
+    }
+  }
+  
+  // Update statistics display
+  function updateStats() {
+    if (BlofyDefender && BlofyDefender.estado) {
+      amenazasDetectadasElement.textContent = BlofyDefender.estado.amenazasDetectadas;
+      amenazasBloqueadasElement.textContent = BlofyDefender.estado.amenazasBloqueadas;
+      nivelSeguridadElement.textContent = BlofyDefender.estado.nivelSeguridad;
+      
+      if (BlofyDefender.estado.ultimoEscaneo) {
+        const fecha = new Date(BlofyDefender.estado.ultimoEscaneo);
+        ultimoEscaneoElement.textContent = fecha.toLocaleString();
+      }
+    }
+  }
+  
+  // Override console.log to show in UI
+  const originalConsoleLog = console.log;
+  console.log = function(...args) {
+    originalConsoleLog.apply(console, args);
+    addLogMessage(args.join(' '));
+  };
+  
+  // Button event listeners
+  startBtn.addEventListener('click', () => {
+    statusText.textContent = 'Iniciando...';
+    statusIndicator.className = 'status-indicator starting';
+    
+    try {
+      if (BlofyDefender.inicializar()) {
+        statusText.textContent = 'Activo';
+        statusIndicator.className = 'status-indicator active';
+        updateStats();
+      } else {
+        statusText.textContent = 'Error al inicializar';
+        statusIndicator.className = 'status-indicator error';
+      }
+    } catch (error) {
+      console.error('Error al inicializar:', error);
+      statusText.textContent = 'Error de inicialización';
+      statusIndicator.className = 'status-indicator error';
+    }
+  });
+  
+  scanBtn.addEventListener('click', () => {
+    if (BlofyDefender.estado && BlofyDefender.estado.activo) {
+      statusText.textContent = 'Escaneando...';
+      statusIndicator.className = 'status-indicator scanning';
+      
+      try {
+        BlofyDefender.escaneoCompleto();
+      } catch (error) {
+        console.error('Error durante el escaneo:', error);
+        statusText.textContent = 'Error de escaneo';
+        statusIndicator.className = 'status-indicator error';
+      }
+    } else {
+      addLogMessage('El sistema debe estar activo para realizar un escaneo');
+    }
+  });
+  
+  stopBtn.addEventListener('click', () => {
+    try {
+      if (BlofyDefender.detener()) {
+        statusText.textContent = 'Detenido';
+        statusIndicator.className = 'status-indicator stopped';
+      } else {
+        statusText.textContent = 'Error al detener';
+        statusIndicator.className = 'status-indicator error';
+      }
+    } catch (error) {
+      console.error('Error al detener:', error);
+      statusText.textContent = 'Error al detener';
+      statusIndicator.className = 'status-indicator error';
+    }
+  });
+  
+  // Listen for escaneo-completado event
+  window.addEventListener('escaneo-completado', () => {
+    statusText.textContent = 'Activo';
+    statusIndicator.className = 'status-indicator active';
+    updateStats();
+  });
+  
+  // Initialize Firewall UI
+  function initFirewallUI() {
+    const firewallRulesTable = document.getElementById('firewall-rules');
+    if (!firewallRulesTable) return;
+    
+    // Sample rules for demonstration
+    const sampleRules = [
+      { id: "fw-001", nombre: "Bloquear tráfico sospechoso", accion: "Bloquear", estado: "Activo" },
+      { id: "fw-002", nombre: "Permitir HTTPS saliente", accion: "Permitir", estado: "Activo" },
+      { id: "fw-003", nombre: "Bloquear telnet", accion: "Bloquear", estado: "Activo" }
+    ];
+    
+    const tbody = firewallRulesTable.querySelector('tbody');
+    if (tbody) {
+      tbody.innerHTML = '';
+      
+      sampleRules.forEach(rule => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>${rule.id}</td>
+          <td>${rule.nombre}</td>
+          <td>${rule.accion}</td>
+          <td>${rule.estado}</td>
+        `;
+        tbody.appendChild(row);
+      });
+    }
+  }
+  
+  // Initialize QR code functionality
+  function initQRCodeUI() {
+    const generateQRBtn = document.getElementById('generate-qr');
+    if (!generateQRBtn) return;
+    
+    generateQRBtn.addEventListener('click', () => {
+      const content = document.getElementById('qr-content').value;
+      if (!content) {
+        addLogMessage('Introduzca texto para generar un código QR');
+        return;
+      }
+      
+      // Here we would generate a QR code
+      // In a real implementation, you would use a library like qrcode.js
+      document.getElementById('qr-result').innerHTML = 
+        `<div class="qr-code-placeholder">QR Code para: ${content}</div>`;
+      
+      addLogMessage('Código QR generado');
+    });
+  }
+  
+  // Initialize module UIs
+  initFirewallUI();
+  initQRCodeUI();
+  
+  // Initial setup
+  addLogMessage('Blofy Defender GUI inicializada');
+  addLogMessage('Haga clic en "Iniciar Sistema" para comenzar');
+});

@@ -1,0 +1,579 @@
+# ========================================================
+# CLASE PRINCIPAL DEL SISTEMA
+# ========================================================
+
+class BloifyDefender:
+    """Clase principal del sistema de seguridad Bloify Defender"""
+    
+    def __init__(self, configuracion_path=None):
+        """Inicializa el sistema de seguridad Bloify Defender"""
+        self.version = "1.0.0"
+        self.nombre = "Bloify Defender"
+        self.autor = "Ing. Santos Antonio Fraustro Solis"
+        self.fecha_creacion = "Mayo 2024"
+        
+        # Cargar configuración
+        if configuracion_path and os.path.exists(configuracion_path):
+            with open(configuracion_path, 'r') as f:
+                self.configuracion = json.load(f)
+        else:
+            self.configuracion = self.generar_configuracion_predeterminada()
+        
+        # Inicializar componentes
+        logger.info(f"Iniciando {self.nombre} v{self.version}")
+        
+        # Directorios del sistema
+        self.crear_directorios()
+        
+        # Estado del sistema
+        self.estado = {
+            "activo": False,
+            "modulos_activos": {},
+            "inicio_sesion": None,
+            "usuario_actual": None,
+            "nivel_seguridad": "normal", # normal, alto, extremo
+            "modo_portatil": False,
+            "ultima_actualizacion": None,
+            "intentos_fallidos": 0
+        }
+        
+        # Módulos del sistema
+        self.modulos = {}
+        
+        # Inicializar módulos principales
+        self.inicializar_modulos()
+        
+        logger.info(f"{self.nombre} inicializado correctamente")
+    
+    def generar_configuracion_predeterminada(self) -> dict:
+        """Genera la configuración predeterminada del sistema"""
+        return {
+            "general": {
+                "nivel_seguridad": "normal", # normal, alto, extremo
+                "tiempo_inactividad": 300, # segundos (5 minutos)
+                "directorio_datos": os.path.join(os.path.expanduser("~"), ".bloify"),
+                "log_level": "INFO",
+                "actualizaciones_automaticas": True,
+                "idioma": "es",
+                "tema": "claro",
+            },
+            "autenticacion": {
+                "metodo_principal": "alfanumerico_imagenes", 
+                "segundos_factor": "codigo_qr",
+                "biometria_habilitada": False,
+                "intentos_maximos": 3,
+                "bloqueo_temporal": 300, # segundos (5 minutos)
+                "forzar_cambio_contraseña": 90, # días
+                "complejidad_contraseña": "alta", # baja, media, alta, extrema
+                "longitud_minima": 12,
+                "requerir_mayusculas": True,
+                "requerir_minusculas": True,
+                "requerir_numeros": True,
+                "requerir_simbolos": True,
+                "almacenar_historial": 5, # Últimas 5 contraseñas
+                "bloquear_inactividad": True
+            },
+            "imagen_encriptada": {
+                "numero_imagenes": 9, # 3x3
+                "imagenes_clave": 4,
+                "tema_imagenes": "abstracto", # abstracto, naturaleza, geometrico, personalizado
+                "permitir_personalizar": True,
+                "tiempo_maximo_seleccion": 60, # segundos
+                "aleatorizacion_posicion": True
+            },
+            "codigo_qr": {
+                "nivel_correccion": "H", # L, M, Q, H - en orden de menor a mayor corrección
+                "tamano": 200, # pixels
+                "duracion_token": 30, # segundos
+                "incluir_mac": True,
+                "incluir_ip": True,
+                "capas_encriptacion": 3,
+                "formato": "PNG"
+            },
+            "boveda_contrasenas": {
+                "encriptacion": "AES-256",
+                "rotacion_automatica": True,
+                "intervalo_rotacion": 30, # días
+                "sincronizacion": True,
+                "respaldo_automatico": True,
+                "intervalo_respaldo": 7, # días
+                "numero_respaldos": 5,
+                "generacion_automatica": True,
+                "longitud_contrasenas": 20,
+                "categorias_predefinidas": ["Web", "Email", "Financiero", "Trabajo", "Personal", "Redes Sociales"]
+            },
+            "documento_seguro": {
+                "encriptacion": "AES-256",
+                "incluir_identificador_red": True,
+                "validar_mac": True,
+                "validar_ip": False, # Por defecto falso para permitir cambio de redes
+                "autodestruir_intentos": 5,
+                "permitir_visualizacion_temporal": True,
+                "tiempo_visualizacion": 300, # segundos (5 minutos)
+                "watermark": True
+            },
+            "antivirus": {
+                "monitoreo_activo": True,
+                "analisis_programado": True,
+                "intervalo_analisis": 86400, # segundos (24 horas)
+                "deteccion_comportamiento": True,
+                "actualizacion_automatica": True,
+                "intervalo_actualizacion": 86400, # segundos (24 horas)
+                "nivel_heuristica": "alto", # bajo, medio, alto, extremo
+                "cuarentena_automatica": True,
+                "bloqueo_redes_sociales": False,
+                "verificar_descargas": True,
+                "verificar_emails": True,
+                "maxima_precision_ia": True
+            },
+            "monitor_red": {
+                "monitoreo_activo": True,
+                "intervaloPaquetes": 1000, # milisegundos entre muestreos
+                "guardadoEstadisticas": True,
+                "directorioEstadisticas": './estadisticas_red',
+                "monitorearPuertos": True,
+                "puertosVigilados": [22, 23, 25, 80, 443, 3306, 3389, 8080, 8888],
+                "limiteDuracionConexion": 3600, # segundos
+                "limiteConexionesIP": 100, # por IP
+                "limiteAnchoBanda": 10 * 1024 * 1024, # 10 MB/s
+                "detectarEscaneos": True,
+                "umbralesSospechosos": {
+                    "conexionesRapidas": 10, # conexiones en menos de 1 segundo
+                    "puertosDistintos": 5, # puertos distintos desde una misma IP
+                    "conexionesFallidas": 5 # intentos fallidos a un mismo puerto
+                },
+                "guardarTrafico": False,
+                "maxTiempoGuardado": 7 * 24 * 60 * 60, # 1 semana en segundos
+                "deteccionIntrusiones": True,
+                "notificarAnomalias": True,
+                "nivelDetalleLog": 'medio' # bajo, medio, alto
+            },
+            "biometria": {
+                "habilitado": False,
+                "reconocimiento_facial": True,
+                "reconocimiento_voz": False,
+                "huella_digital": False,
+                "umbral_reconocimiento_facial": 0.6,
+                "capturas_requeridas": 5,
+                "actualizacion_automatica": True,
+                "intervalo_actualizacion": 30, # días
+                "anti_spoofing": True
+            },
+            "captura_intrusos": {
+                "habilitado": True,
+                "capturar_imagen": True,
+                "capturar_pantalla": True,
+                "registro_teclas": False, # Consideraciones legales
+                "notificacion_intruso": True,
+                "email_alerta": "",
+                "intentos_para_captura": 3,
+                "guardar_eventos": True,
+                "tiempo_retencion": 30, # días
+            },
+            "modo_portatil": {
+                "habilitado": False,
+                "auto_destruccion": False,
+                "intentos_maximos_portatil": 5,
+                "encriptacion_completa": True,
+                "verificar_dispositivo": True
+            },
+            "sincronizacion_nube": {
+                "habilitado": False,
+                "proveedor": "", # dropbox, onedrive, google_drive, personalizado
+                "encriptacion_antes_subida": True,
+                "intervalo_sincronizacion": 3600, # segundos (1 hora)
+                "verificacion_archivos": True,
+                "sincronizar_configuracion": True,
+                "sincronizar_boveda": True,
+                "sincronizar_documentos": True,
+                "sincronizar_imagenes": False
+            },
+            "control_remoto": {
+                "habilitado": False,
+                "puerto_servidor": 8443,
+                "requiere_autenticacion_doble": True,
+                "limite_sesion": 1800, # segundos (30 minutos)
+                "registro_actividad": True,
+                "permitir_bloqueo_remoto": True,
+                "permitir_borrado_remoto": False
+            },
+            "plugins": {
+                "habilitado": False,
+                "directorio_plugins": "plugins",
+                "verificar_firma": True,
+                "plugins_activos": []
+            }
+        }
+    
+    def crear_directorios(self):
+        """Crea los directorios necesarios para el funcionamiento del sistema"""
+        directorio_base = self.configuracion["general"]["directorio_datos"]
+        
+        directorios = [
+            directorio_base,
+            os.path.join(directorio_base, "autenticacion"),
+            os.path.join(directorio_base, "imagenes"),
+            os.path.join(directorio_base, "boveda"),
+            os.path.join(directorio_base, "documentos"),
+            os.path.join(directorio_base, "antivirus"),
+            os.path.join(directorio_base, "capturas"),
+            os.path.join(directorio_base, "logs"),
+            os.path.join(directorio_base, "claves"),
+            os.path.join(directorio_base, "temp"),
+            os.path.join(directorio_base, "biometria"),
+            os.path.join(directorio_base, "respaldos"),
+            os.path.join(directorio_base, "plugins"),
+            os.path.join(directorio_base, "monitor_red"),
+            os.path.join(directorio_base, "estadisticas_red")
+        ]
+        
+        for directorio in directorios:
+            os.makedirs(directorio, exist_ok=True)
+            logger.debug(f"Directorio creado/verificado: {directorio}")
+    
+    def inicializar_modulos(self):
+        """Inicializa todos los módulos del sistema"""
+        # Inicializar módulos principales
+        try:
+            # Crear e inicializar módulos
+            self.modulos["autenticacion"] = ModuloAutenticacion(self)
+            self.modulos["boveda"] = BovedaContrasenas(self)
+            self.modulos["documento_seguro"] = DocumentoSeguro(self)
+            self.modulos["antivirus"] = AntivirusIA(self)
+            self.modulos["monitor_red"] = MonitorRed(self)
+            self.modulos["biometria"] = ModuloBiometria(self)
+            self.modulos["captura_intrusos"] = CapturaIntrusos(self)
+            
+            # Inicializar módulos opcionales según configuración
+            if self.configuracion["modo_portatil"]["habilitado"]:
+                self.modulos["modo_portatil"] = ModoPortatil(self)
+            
+            if self.configuracion["sincronizacion_nube"]["habilitado"]:
+                self.modulos["sincronizacion"] = SincronizacionNube(self)
+            
+            if self.configuracion["control_remoto"]["habilitado"]:
+                self.modulos["control_remoto"] = ControlRemoto(self)
+            
+            if self.configuracion["plugins"]["habilitado"]:
+                self.modulos["plugins"] = GestorPlugins(self)
+            
+            # Actualizar estado de módulos
+            for nombre, modulo in self.modulos.items():
+                self.estado["modulos_activos"][nombre] = modulo.inicializar()
+                logger.info(f"Módulo {nombre}: {'Activo' if self.estado['modulos_activos'][nombre] else 'Error al iniciar'}")
+            
+            return True
+        
+        except Exception as e:
+            logger.error(f"Error al inicializar módulos: {str(e)}")
+            return False
+    
+    def iniciar_sesion(self, usuario, metodo="normal"):
+        """Inicia sesión en el sistema"""
+        try:
+            # Verificar credenciales con el módulo de autenticación
+            if not self.modulos["autenticacion"].verificar_credenciales(usuario, metodo=metodo):
+                self.estado["intentos_fallidos"] += 1
+                logger.warning(f"Intento fallido de inicio de sesión para {usuario}. Intentos: {self.estado['intentos_fallidos']}")
+                
+                # Verificar si se debe capturar intruso
+                intentos_max = self.configuracion["captura_intrusos"]["intentos_para_captura"]
+                if self.estado["intentos_fallidos"] >= intentos_max and self.configuracion["captura_intrusos"]["habilitado"]:
+                    self.modulos["captura_intrusos"].capturar_evento("intento_fallido", 
+                                                                    detalles={"usuario": usuario, "metodo": metodo})
+                
+                # Verificar bloqueo temporal
+                intentos_maximos = self.configuracion["autenticacion"]["intentos_maximos"]
+                if self.estado["intentos_fallidos"] >= intentos_maximos:
+                    logger.warning(f"Usuario {usuario} bloqueado temporalmente por exceder intentos máximos")
+                    tiempo_bloqueo = self.configuracion["autenticacion"]["bloqueo_temporal"]
+                    return {"exito": False, "mensaje": f"Usuario bloqueado temporalmente por {tiempo_bloqueo/60} minutos"}
+                
+                return {"exito": False, "mensaje": "Credenciales inválidas"}
+            
+            # Inicio de sesión exitoso
+            self.estado["activo"] = True
+            self.estado["usuario_actual"] = usuario
+            self.estado["inicio_sesion"] = datetime.datetime.now().isoformat()
+            self.estado["intentos_fallidos"] = 0
+            
+            # Registrar inicio de sesión exitoso
+            logger.info(f"Inicio de sesión exitoso para {usuario}")
+            
+            # Iniciar monitoreo de inactividad si está configurado
+            if self.configuracion["autenticacion"]["bloquear_inactividad"]:
+                self.iniciar_monitor_inactividad()
+            
+            # Iniciar monitoreo de red
+            if self.estado["modulos_activos"].get("monitor_red", False):
+                self.modulos["monitor_red"].iniciar_monitoreo()
+            
+            return {"exito": True, "mensaje": "Inicio de sesión exitoso"}
+            
+        except Exception as e:
+            logger.error(f"Error en inicio de sesión: {str(e)}")
+            return {"exito": False, "mensaje": f"Error: {str(e)}"}
+    
+    def cerrar_sesion(self):
+        """Cierra la sesión actual del sistema"""
+        try:
+            if not self.estado["activo"]:
+                return {"exito": True, "mensaje": "No hay sesión activa"}
+            
+            # Detener monitoreos
+            self.detener_monitor_inactividad()
+            
+            # Detener monitor de red
+            if "monitor_red" in self.modulos and self.estado["modulos_activos"].get("monitor_red", False):
+                self.modulos["monitor_red"].detener_monitoreo()
+            
+            # Guardar estadísticas y asegurar el sistema
+            for nombre, modulo in self.modulos.items():
+                if hasattr(modulo, "cerrar"):
+                    modulo.cerrar()
+            
+            # Actualizar estado
+            usuario = self.estado["usuario_actual"]
+            self.estado["activo"] = False
+            self.estado["usuario_actual"] = None
+            self.estado["inicio_sesion"] = None
+            
+            logger.info(f"Sesión cerrada para {usuario}")
+            
+            return {"exito": True, "mensaje": "Sesión cerrada correctamente"}
+            
+        except Exception as e:
+            logger.error(f"Error al cerrar sesión: {str(e)}")
+            return {"exito": False, "mensaje": f"Error: {str(e)}"}
+    
+    def iniciar_monitor_inactividad(self):
+        """Inicia el monitor de inactividad"""
+        if hasattr(self, "monitor_inactividad") and self.monitor_inactividad.is_alive():
+            return
+        
+        self.ultimo_actividad = time.time()
+        self.monitor_inactividad = threading.Thread(target=self._verificar_inactividad, daemon=True)
+        self.monitor_inactividad.start()
+    
+    def detener_monitor_inactividad(self):
+        """Detiene el monitor de inactividad"""
+        if hasattr(self, "monitor_inactividad"):
+            self.detener_monitor = True
+    
+    def _verificar_inactividad(self):
+        """Verifica si hay inactividad y bloquea el sistema"""
+        self.detener_monitor = False
+        while not self.detener_monitor and self.estado["activo"]:
+            tiempo_actual = time.time()
+            tiempo_inactividad = tiempo_actual - self.ultimo_actividad
+            
+            if tiempo_inactividad > self.configuracion["general"]["tiempo_inactividad"]:
+                logger.info("Bloqueando sistema por inactividad")
+                self.bloquear_sistema(motivo="inactividad")
+                break
+            
+            time.sleep(5)  # Verificar cada 5 segundos
+    
+    def registrar_actividad(self):
+        """Registra actividad del usuario para evitar bloqueo por inactividad"""
+        self.ultimo_actividad = time.time()
+    
+    def bloquear_sistema(self, motivo="manual"):
+        """Bloquea el sistema temporalmente sin cerrar sesión"""
+        # Guardar el estado
+        logger.info(f"Sistema bloqueado: {motivo}")
+        self.estado["bloqueado"] = True
+        self.estado["motivo_bloqueo"] = motivo
+        
+        # Bloquear interfaces sensibles
+        for nombre, modulo in self.modulos.items():
+            if hasattr(modulo, "bloquear"):
+                modulo.bloquear()
+        
+        # Enviar notificación si es necesario
+        if motivo != "manual" and self.configuracion["captura_intrusos"]["notificacion_intruso"]:
+            # Enviar notificación
+            pass
+    
+    def desbloquear_sistema(self, credenciales):
+        """Desbloquea el sistema después de verificar credenciales"""
+        if not self.estado.get("bloqueado", False):
+            return {"exito": True, "mensaje": "El sistema no está bloqueado"}
+        
+        # Verificar credenciales para desbloqueo
+        usuario = self.estado["usuario_actual"]
+        if not self.modulos["autenticacion"].verificar_credenciales(usuario, metodo="desbloqueo"):
+            logger.warning(f"Intento fallido de desbloqueo para {usuario}")
+            return {"exito": False, "mensaje": "Credenciales inválidas para desbloqueo"}
+        
+        # Desbloquear el sistema
+        self.estado["bloqueado"] = False
+        self.estado["motivo_bloqueo"] = None
+        
+        # Desbloquear interfaces
+        for nombre, modulo in self.modulos.items():
+            if hasattr(modulo, "desbloquear"):
+                modulo.desbloquear()
+        
+        # Reiniciar monitor de inactividad
+        self.registrar_actividad()
+        
+        logger.info(f"Sistema desbloqueado por {usuario}")
+        return {"exito": True, "mensaje": "Sistema desbloqueado correctamente"}
+    
+    def guardar_configuracion(self, ruta=None):
+        """Guarda la configuración actual a un archivo"""
+        if ruta is None:
+            ruta = os.path.join(self.configuracion["general"]["directorio_datos"], "configuracion.json")
+        
+        try:
+            # Crear directorio si no existe
+            os.makedirs(os.path.dirname(ruta), exist_ok=True)
+            
+            # Guardar configuración
+            with open(ruta, 'w') as f:
+                json.dump(self.configuracion, f, indent=2)
+            
+            logger.info(f"Configuración guardada en: {ruta}")
+            return True
+        except Exception as e:
+            logger.error(f"Error al guardar configuración: {str(e)}")
+            return False
+    
+    def obtener_estado_sistema(self):
+        """Devuelve un resumen del estado actual del sistema"""
+        estado_actual = {
+            "version": self.version,
+            "activo": self.estado["activo"],
+            "usuario": self.estado["usuario_actual"],
+            "tiempo_activo": None,
+            "modulos_activos": 0,
+            "nivel_seguridad": self.estado["nivel_seguridad"],
+            "modo_portatil": self.estado["modo_portatil"],
+            "estadisticas": {}
+        }
+        
+        # Calcular tiempo activo
+        if self.estado["inicio_sesion"]:
+            inicio = datetime.datetime.fromisoformat(self.estado["inicio_sesion"])
+            diferencia = datetime.datetime.now() - inicio
+            estado_actual["tiempo_activo"] = str(diferencia).split('.')[0]  # HH:MM:SS
+        
+        # Contar módulos activos
+        estado_actual["modulos_activos"] = sum(1 for v in self.estado["modulos_activos"].values() if v)
+        
+        # Recopilar estadísticas de cada módulo
+        for nombre, modulo in self.modulos.items():
+            if hasattr(modulo, "obtener_estadisticas"):
+                try:
+                    estado_actual["estadisticas"][nombre] = modulo.obtener_estadisticas()
+                except:
+                    pass
+        
+        return estado_actual
+    
+    def actualizar_sistema(self):
+        """Actualiza el sistema a la última versión disponible"""
+        # Esta función simularía la actualización del sistema
+        logger.info("Buscando actualizaciones...")
+        
+        # Simulación de verificación de actualización
+        hay_actualizacion = random.choice([True, False])
+        
+        if hay_actualizacion:
+            logger.info("Nueva versión disponible. Actualizando...")
+            time.sleep(2)  # Simulación de actualización
+            self.version = f"1.0.{random.randint(1, 9)}"
+            self.estado["ultima_actualizacion"] = datetime.datetime.now().isoformat()
+            logger.info(f"Sistema actualizado a versión {self.version}")
+            return {"exito": True, "mensaje": f"Sistema actualizado a versión {self.version}"}
+        else:
+            logger.info("El sistema ya está actualizado")
+            return {"exito": True, "mensaje": "El sistema ya está actualizado"}
+    
+    def notificar_evento(self, tipo, datos):
+        """Procesa notificaciones de eventos de los diferentes módulos"""
+        logger.info(f"Evento de sistema: {tipo}")
+        
+        # Procesar según tipo de evento
+        if tipo == "anomalia_red":
+            # Notificar anomalía de red
+            if self.configuracion["monitor_red"]["notificarAnomalias"]:
+                logger.warning(f"Anomalía de red detectada: {datos['tipo']} desde IP {datos['ip']}")
+                
+                # Si hay alto riesgo, considerar bloquear
+                if datos.get('nivelRiesgo') == 'alto':
+                    if "monitor_red" in self.modulos:
+                        self.modulos["monitor_red"].sugerirBloqueoIP(datos['ip'], f"Anomalía de alto riesgo: {datos['tipo']}")
+        
+        elif tipo == "intento_sospechoso":
+            # Notificar intento sospechoso de acceso
+            logger.warning(f"Intento sospechoso: {datos}")
+            
+            # Capturar intruso si está configurado
+            if self.configuracion["captura_intrusos"]["habilitado"]:
+                self.modulos["captura_intrusos"].capturar_evento("intento_sospechoso", datos)
+        
+        elif tipo == "malware_detectado":
+            # Notificar malware detectado
+            logger.warning(f"Malware detectado: {datos}")
+            
+            # Cuarentena automática si está configurado
+            if self.configuracion["antivirus"]["cuarentena_automatica"]:
+                self.modulos["antivirus"].poner_en_cuarentena(datos["ruta"], datos["tipo"])
+        
+        elif tipo == "autenticacion_fallida":
+            # Notificar autenticación fallida
+            logger.warning(f"Autenticación fallida: {datos}")
+            
+            # Incrementar contador de intentos fallidos
+            self.estado["intentos_fallidos"] += 1
+            
+            # Verificar si excede el máximo
+            if self.estado["intentos_fallidos"] >= self.configuracion["autenticacion"]["intentos_maximos"]:
+                self.bloquear_sistema(motivo="intentos_maximos")
+        
+        # Otros eventos posibles: sincronizacion_completada, documento_accedido, etc.
+    
+    def sugerirBloqueoIP(self, ip, motivo, detalles=None):
+        """Sugiere bloquear una IP por motivos de seguridad"""
+        logger.warning(f"Sugerencia de bloqueo para IP {ip}: {motivo}")
+        
+        # Aquí se podría conectar con un firewall o implementar otras medidas
+        # Por ahora simplemente lo registramos
+        
+        # Crear registro de la sugerencia
+        registro = {
+            "ip": ip,
+            "motivo": motivo,
+            "timestamp": datetime.datetime.now().isoformat(),
+            "detalles": detalles or {}
+        }
+        
+        # Guardar en registro de IPs a bloquear
+        ruta_registro = os.path.join(self.configuracion["general"]["directorio_datos"], 
+                                     "monitor_red", "ips_bloqueadas.json")
+        
+        try:
+            # Cargar registro existente o crear nuevo
+            if os.path.exists(ruta_registro):
+                with open(ruta_registro, 'r') as f:
+                    registros = json.load(f)
+            else:
+                registros = []
+            
+            # Agregar nuevo registro
+            registros.append(registro)
+            
+            # Guardar actualizado
+            with open(ruta_registro, 'w') as f:
+                json.dump(registros, f, indent=2)
+            
+            logger.info(f"IP {ip} agregada a la lista de sugerencias de bloqueo")
+            return True
+        except Exception as e:
+            logger.error(f"Error al guardar sugerencia de bloqueo IP: {str(e)}")
+            return False
+
+// Exportar la clase
+module.exports = ClasePrincipalDelSistema;

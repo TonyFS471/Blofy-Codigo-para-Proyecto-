@@ -1,0 +1,1002 @@
+// ========================================================
+// MÓDULO: RECONOCIMIENTO BIOMÉTRICO
+// ========================================================
+
+class ReconocimientoBiometrico {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Sistema de Reconocimiento Biométrico';
+    this.activo = false;
+    this.configuracion = {
+      metodosPredeterminados: ['facial', 'huella', 'voz'],
+      umbralCoincidenciaFacial: 0.85, // 0.0 a 1.0, donde 1.0 es coincidencia exacta
+      umbralCoincidenciaHuella: 0.90,
+      umbralCoincidenciaVoz: 0.75,
+      intentosMaximos: 3,
+      fragmentacionDatos: true, // Fragmentar datos biométricos para mayor seguridad
+      rotacionFragmentos: true, // Rotar el orden de los fragmentos periódicamente
+      almacenamientoLocal: true, // Almacenar datos biométricos localmente (no en la nube)
+      deteccionSpoofing: true, // Detectar intentos de engaño (fotos, videos, etc.)
+      verificacionContinua: false, // Verificación continua durante la sesión
+      directorioModelos: './modelos_biometricos',
+      verificacionLiveness: true, // Verificar que es una persona real y no una fotografía
+      maxTiempoVerificacion: 30, // segundos
+      modoEstricto: false // Modo estricto requiere múltiples factores biométricos
+    };
+    this.modelosCargados = {
+      facial: false,
+      huella: false,
+      voz: false
+    };
+    this.usuariosRegistrados = new Map(); // Usuario ID -> Métodos registrados
+    this.sesionesVerificacion = new Map(); // Sesiones de verificación en progreso
+    
+    // Intentos fallidos para prevenir ataques de fuerza bruta
+    this.intentosFallidos = new Map(); // Usuario ID -> Contador de intentos
+  }
+  
+  async inicializar() {
+    // Crear directorio para modelos si no existe
+    if (!fs.existsSync(this.configuracion.directorioModelos)) {
+      fs.mkdirSync(this.configuracion.directorioModelos, { recursive: true });
+    }
+    
+    // Cargar modelos de ML para cada método biométrico
+    await this.cargarModelos();
+    
+    // Cargar usuarios registrados desde la base de datos
+    await this.cargarUsuariosRegistrados();
+    
+    // Iniciar limpiezas automáticas para liberar recursos
+    this.iniciarLimpiezasPeriodicas();
+    
+    // Activar el sistema
+    this.activo = true;
+    logger.info(`${this.nombre} inicializado`);
+    
+    return true;
+  }
+  
+  async cargarModelos() {
+    try {
+      logger.info('Cargando modelos de reconocimiento biométrico...');
+      
+      // Simulamos la carga de modelos (en un sistema real cargaríamos modelos de ML)
+      
+      // Modelo de reconocimiento facial
+      if (this.configuracion.metodosPredeterminados.includes('facial')) {
+        // Simular carga del modelo de reconocimiento facial
+        await new Promise(resolve => setTimeout(resolve, 500));
+        this.modelosCargados.facial = true;
+        logger.info('Modelo de reconocimiento facial cargado');
+      }
+      
+      // Modelo de reconocimiento de huella
+      if (this.configuracion.metodosPredeterminados.includes('huella')) {
+        // Simular carga del modelo de reconocimiento de huella
+        await new Promise(resolve => setTimeout(resolve, 500));
+        this.modelosCargados.huella = true;
+        logger.info('Modelo de reconocimiento de huella cargado');
+      }
+      
+      // Modelo de reconocimiento de voz
+      if (this.configuracion.metodosPredeterminados.includes('voz')) {
+        // Simular carga del modelo de reconocimiento de voz
+        await new Promise(resolve => setTimeout(resolve, 500));
+        this.modelosCargados.voz = true;
+        logger.info('Modelo de reconocimiento de voz cargado');
+      }
+      
+      logger.info('Todos los modelos biométricos cargados correctamente');
+    } catch (error) {
+      logger.error(`Error al cargar modelos biométricos: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async cargarUsuariosRegistrados() {
+    try {
+      // Consultar la base de datos para obtener datos biométricos registrados
+      const registros = await new Promise((resolve, reject) => {
+        this.sistema.db.all(
+          'SELECT usuario_id, tipo, metadata FROM datos_biometricos',
+          [],
+          (err, rows) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(rows);
+            }
+          }
+        );
+      });
+      
+      // Organizar por usuario
+      for (const registro of registros) {
+        if (!this.usuariosRegistrados.has(registro.usuario_id)) {
+          this.usuariosRegistrados.set(registro.usuario_id, []);
+        }
+        
+        const metodos = this.usuariosRegistrados.get(registro.usuario_id);
+        
+        // Añadir método si no está ya registrado
+        if (!metodos.includes(registro.tipo)) {
+          metodos.push(registro.tipo);
+        }
+      }
+      
+      logger.info(`${this.usuariosRegistrados.size} usuarios con datos biométricos cargados`);
+    } catch (error) {
+      logger.error(`Error al cargar usuarios registrados: ${error.message}`);
+    }
+  }
+  
+  iniciarLimpiezasPeriodicas() {
+    // Limpiar sesiones de verificación expiradas cada minuto
+    setInterval(() => {
+      this.limpiarSesionesExpiradas();
+    }, 60000);
+    
+    // Reiniciar contadores de intentos fallidos cada hora
+    setInterval(() => {
+      this.reiniciarIntentosFallidos();
+    }, 3600000);
+  }
+  
+  limpiarSesionesExpiradas() {
+    const ahora = Date.now();
+    let eliminadas = 0;
+    
+    for (const [sesionId, sesion] of this.sesionesVerificacion.entries()) {
+      if (ahora > sesion.expiracion) {
+        this.sesionesVerificacion.delete(sesionId);
+        eliminadas++;
+      }
+    }
+    
+    if (eliminadas > 0) {
+      logger.info(`${eliminadas} sesiones de verificación biométrica expiradas eliminadas`);
+    }
+  }
+  
+  reiniciarIntentosFallidos() {
+    const cantidad = this.intentosFallidos.size;
+    this.intentosFallidos.clear();
+    
+    if (cantidad > 0) {
+      logger.info(`Contadores de intentos fallidos reiniciados para ${cantidad} usuarios`);
+    }
+  }
+  
+  async registrarDatosBiometricos(usuarioId, tipo, datos, opciones = {}) {
+    if (!this.activo) {
+      throw new Error('El sistema de reconocimiento biométrico no está activo');
+    }
+    
+    // Verificar si el modelo está cargado
+    if (!this.modelosCargados[tipo]) {
+      throw new Error(`El modelo de reconocimiento ${tipo} no está disponible`);
+    }
+    
+    try {
+      // Verificar si el usuario existe
+      const usuario = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT id, usuario FROM usuarios WHERE id = ?',
+          [usuarioId],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error('Usuario no encontrado'));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Verificar si ya existen datos biométricos de este tipo para el usuario
+      const datoExistente = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT id FROM datos_biometricos WHERE usuario_id = ? AND tipo = ?',
+          [usuarioId, tipo],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Procesar y preparar los datos biométricos
+      const datosProcesados = await this.procesarDatosBiometricos(tipo, datos);
+      
+      // Metadatos para la base de datos
+      const metadata = {
+        registro: new Date().toISOString(),
+        configuracion: {
+          fragmentacion: this.configuracion.fragmentacionDatos,
+          numFragmentos: this.configuracion.fragmentacionDatos ? 4 : 1
+        },
+        tipo,
+        calidad: datosProcesados.calidad,
+        ...opciones.metadata || {}
+      };
+      
+      // Encriptar datos biométricos
+      const datosEncriptados = await this.encriptarDatosBiometricos(
+        datosProcesados.caracteristicas,
+        usuarioId
+      );
+      
+      if (datoExistente) {
+        // Actualizar datos existentes
+        await new Promise((resolve, reject) => {
+          this.sistema.db.run(
+            `UPDATE datos_biometricos 
+             SET datos_encriptados = ?, metadata = ? 
+             WHERE usuario_id = ? AND tipo = ?`,
+            [
+              datosEncriptados,
+              JSON.stringify(metadata),
+              usuarioId,
+              tipo
+            ],
+            function(err) {
+              if (err) {
+                reject(err);
+              } else {
+                resolve();
+              }
+            }
+          );
+        });
+        
+        logger.info(`Datos biométricos de tipo ${tipo} actualizados para usuario ${usuario.usuario}`);
+      } else {
+        // Insertar nuevos datos
+        await new Promise((resolve, reject) => {
+          this.sistema.db.run(
+            `INSERT INTO datos_biometricos
+             (id, usuario_id, tipo, datos_encriptados, metadata, fecha_registro)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+              uuid.v4(),
+              usuarioId,
+              tipo,
+              datosEncriptados,
+              JSON.stringify(metadata),
+              new Date().toISOString()
+            ],
+            function(err) {
+              if (err) {
+                reject(err);
+              } else {
+                resolve();
+              }
+            }
+          );
+        });
+        
+        logger.info(`Datos biométricos de tipo ${tipo} registrados para usuario ${usuario.usuario}`);
+      }
+      
+      // Actualizar caché de usuarios registrados
+      if (!this.usuariosRegistrados.has(usuarioId)) {
+        this.usuariosRegistrados.set(usuarioId, []);
+      }
+      
+      const metodos = this.usuariosRegistrados.get(usuarioId);
+      if (!metodos.includes(tipo)) {
+        metodos.push(tipo);
+      }
+      
+      return {
+        exito: true,
+        tipo,
+        calidad: datosProcesados.calidad,
+        mensaje: datoExistente ? 
+          `Datos biométricos de tipo ${tipo} actualizados correctamente` : 
+          `Datos biométricos de tipo ${tipo} registrados correctamente`
+      };
+    } catch (error) {
+      logger.error(`Error al registrar datos biométricos: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async procesarDatosBiometricos(tipo, datos) {
+    // Simulación de procesamiento de datos biométricos
+    // En un sistema real, aquí extraeríamos características usando algoritmos específicos
+    
+    let caracteristicas;
+    let calidad;
+    
+    switch (tipo) {
+      case 'facial':
+        // Extraer características faciales
+        calidad = this.evaluarCalidadImagen(datos);
+        caracteristicas = this.simularExtraccionCaracteristicasFaciales(datos);
+        break;
+        
+      case 'huella':
+        // Extraer características de huella
+        calidad = this.evaluarCalidadHuella(datos);
+        caracteristicas = this.simularExtraccionCaracteristicasHuella(datos);
+        break;
+        
+      case 'voz':
+        // Extraer características de voz
+        calidad = this.evaluarCalidadAudio(datos);
+        caracteristicas = this.simularExtraccionCaracteristicasVoz(datos);
+        break;
+        
+      default:
+        throw new Error(`Tipo de datos biométricos no soportado: ${tipo}`);
+    }
+    
+    // Verificar calidad mínima
+    if (calidad < 0.5) {
+      throw new Error(`La calidad de los datos biométricos es insuficiente (${calidad.toFixed(2)})`);
+    }
+    
+    return {
+      caracteristicas,
+      calidad
+    };
+  }
+  
+  async encriptarDatosBiometricos(datos, usuarioId) {
+    // En un sistema real, encriptaríamos los datos con una clave vinculada al usuario
+    // Para esta simulación, usamos una encriptación simple
+    
+    try {
+      // Convertir datos a JSON
+      const datosJSON = JSON.stringify(datos);
+      
+      // Generar clave de encriptación basada en ID de usuario
+      const clave = crypto.scryptSync(
+        `${usuarioId}:${process.env.BIOMETRIC_SECRET || 'blofy_defender_bio_secret'}`,
+        'saltbiodata',
+        32 // tamaño de la clave en bytes
+      );
+      
+      // Generar IV aleatorio
+      const iv = crypto.randomBytes(16);
+      
+      // Crear cipher
+      const cipher = crypto.createCipheriv('aes-256-gcm', clave, iv);
+      
+      // Encriptar datos
+      let encriptado = cipher.update(datosJSON, 'utf8', 'hex');
+      encriptado += cipher.final('hex');
+      
+      // Obtener tag de autenticación
+      const authTag = cipher.getAuthTag();
+      
+      // Si está habilitada la fragmentación, fragmentar los datos
+      if (this.configuracion.fragmentacionDatos) {
+        // Dividir datos encriptados en fragmentos
+        const fragmentos = this.fragmentarDatos(encriptado);
+        
+        // Encriptar y ordenar fragmentos
+        const fragmentosEncriptados = fragmentos.map((fragmento, indice) => ({
+          indice,
+          datos: fragmento,
+          verificacion: crypto.createHash('sha256').update(fragmento).digest('hex').substring(0, 8)
+        }));
+        
+        // Mezclar fragmentos si está habilitada la rotación
+        if (this.configuracion.rotacionFragmentos) {
+          this.mezclarArray(fragmentosEncriptados);
+        }
+        
+        // Formato final: iv:authTag:numFragmentos:fragmentos
+        return `${iv.toString('hex')}:${authTag.toString('hex')}:${fragmentosEncriptados.length}:${JSON.stringify(fragmentosEncriptados)}`;
+      } else {
+        // Formato sin fragmentación: iv:authTag:encriptado
+        return `${iv.toString('hex')}:${authTag.toString('hex')}:${encriptado}`;
+      }
+    } catch (error) {
+      logger.error(`Error al encriptar datos biométricos: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async desencriptarDatosBiometricos(datosEncriptados, usuarioId) {
+    try {
+      // Separar partes
+      const partes = datosEncriptados.split(':');
+      
+      if (partes.length < 3) {
+        throw new Error('Formato de datos encriptados inválido');
+      }
+      
+      const ivHex = partes[0];
+      const authTagHex = partes[1];
+      
+      // Generar clave de encriptación basada en ID de usuario (igual que en encriptación)
+      const clave = crypto.scryptSync(
+        `${usuarioId}:${process.env.BIOMETRIC_SECRET || 'blofy_defender_bio_secret'}`,
+        'saltbiodata',
+        32 // tamaño de la clave en bytes
+      );
+      
+      // Convertir IV y authTag a Buffer
+      const iv = Buffer.from(ivHex, 'hex');
+      const authTag = Buffer.from(authTagHex, 'hex');
+      
+      // Verificar si los datos están fragmentados
+      if (partes.length === 4) {
+        // Datos fragmentados
+        const numFragmentos = parseInt(partes[2]);
+        const fragmentosJson = partes[3];
+        
+        // Parsear fragmentos
+        const fragmentos = JSON.parse(fragmentosJson);
+        
+        if (fragmentos.length !== numFragmentos) {
+          throw new Error('Número de fragmentos incorrecto');
+        }
+        
+        // Verificar integridad de fragmentos
+        for (const fragmento of fragmentos) {
+          const verificacion = crypto.createHash('sha256').update(fragmento.datos).digest('hex').substring(0, 8);
+          if (verificacion !== fragmento.verificacion) {
+            throw new Error('Verificación de fragmento fallida');
+          }
+        }
+        
+        // Ordenar fragmentos por índice
+        fragmentos.sort((a, b) => a.indice - b.indice);
+        
+        // Reconstruir datos encriptados
+        const encriptado = fragmentos.map(f => f.datos).join('');
+        
+        // Desencriptar
+        const decipher = crypto.createDecipheriv('aes-256-gcm', clave, iv);
+        decipher.setAuthTag(authTag);
+        
+        let desencriptado = decipher.update(encriptado, 'hex', 'utf8');
+        desencriptado += decipher.final('utf8');
+        
+        return JSON.parse(desencriptado);
+      } else {
+        // Datos sin fragmentar
+        const encriptado = partes[2];
+        
+        // Desencriptar
+        const decipher = crypto.createDecipheriv('aes-256-gcm', clave, iv);
+        decipher.setAuthTag(authTag);
+        
+        let desencriptado = decipher.update(encriptado, 'hex', 'utf8');
+        desencriptado += decipher.final('utf8');
+        
+        return JSON.parse(desencriptado);
+      }
+    } catch (error) {
+      logger.error(`Error al desencriptar datos biométricos: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  fragmentarDatos(datos) {
+    // Dividir los datos en 4 fragmentos de tamaño similar
+    const tamanoFragmento = Math.ceil(datos.length / 4);
+    const fragmentos = [];
+    
+    for (let i = 0; i < 4; i++) {
+      const inicio = i * tamanoFragmento;
+      const fin = Math.min(inicio + tamanoFragmento, datos.length);
+      fragmentos.push(datos.substring(inicio, fin));
+    }
+    
+    return fragmentos;
+  }
+  
+  mezclarArray(array) {
+    // Algoritmo de Fisher-Yates para mezclar un array
+    for (let i = array.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [array[i], array[j]] = [array[j], array[i]];
+    }
+  }
+  
+  async iniciarVerificacionBiometrica(usuarioId, tipo) {
+    if (!this.activo) {
+      throw new Error('El sistema de reconocimiento biométrico no está activo');
+    }
+    
+    // Verificar intentos fallidos
+    if (this.intentosFallidos.has(usuarioId)) {
+      const intentos = this.intentosFallidos.get(usuarioId);
+      if (intentos >= this.configuracion.intentosMaximos) {
+        throw new Error(`Demasiados intentos fallidos. Intente más tarde.`);
+      }
+    }
+    
+    try {
+      // Verificar si el usuario tiene datos biométricos registrados
+      if (!this.usuariosRegistrados.has(usuarioId) || 
+          !this.usuariosRegistrados.get(usuarioId).includes(tipo)) {
+        throw new Error(`No hay datos biométricos de tipo ${tipo} registrados para este usuario`);
+      }
+      
+      // Generar ID único para la sesión
+      const sesionId = uuid.v4();
+      
+      // Crear objeto de sesión
+      const ahora = Date.now();
+      const expiracion = ahora + (this.configuracion.maxTiempoVerificacion * 1000);
+      
+      this.sesionesVerificacion.set(sesionId, {
+        id: sesionId,
+        usuarioId,
+        tipo,
+        inicio: ahora,
+        expiracion,
+        intentos: 0,
+        verificado: false
+      });
+      
+      logger.info(`Sesión de verificación biométrica iniciada: ${sesionId} (tipo: ${tipo})`);
+      
+      return {
+        sesionId,
+        tipo,
+        tiempoMaximo: this.configuracion.maxTiempoVerificacion,
+        expiracion: new Date(expiracion).toISOString(),
+        instrucciones: this.obtenerInstrucciones(tipo)
+      };
+    } catch (error) {
+      logger.error(`Error al iniciar verificación biométrica: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  obtenerInstrucciones(tipo) {
+    // Instrucciones específicas según el tipo de verificación biométrica
+    switch (tipo) {
+      case 'facial':
+        return 'Coloque su rostro frente a la cámara. Asegúrese de tener buena iluminación y que su rostro sea claramente visible.';
+      case 'huella':
+        return 'Coloque su dedo en el lector de huella dactilar. Asegúrese de que su dedo esté limpio y seco.';
+      case 'voz':
+        return 'Presione el botón de grabación y lea el texto que aparecerá en pantalla. Hable con claridad y en un ambiente sin ruido.';
+      default:
+        return 'Siga las instrucciones en pantalla para completar la verificación biométrica.';
+    }
+  }
+  
+  async verificarDatosBiometricos(sesionId, datos) {
+    if (!this.activo) {
+      throw new Error('El sistema de reconocimiento biométrico no está activo');
+    }
+    
+    // Verificar si la sesión existe
+    if (!this.sesionesVerificacion.has(sesionId)) {
+      throw new Error('Sesión de verificación no encontrada o expirada');
+    }
+    
+    const sesion = this.sesionesVerificacion.get(sesionId);
+    
+    // Verificar si la sesión ha expirado
+    if (Date.now() > sesion.expiracion) {
+      this.sesionesVerificacion.delete(sesionId);
+      throw new Error('La sesión de verificación ha expirado');
+    }
+    
+    // Incrementar contador de intentos
+    sesion.intentos++;
+    
+    try {
+      // Obtener datos registrados del usuario
+      const datosRegistrados = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT datos_encriptados FROM datos_biometricos WHERE usuario_id = ? AND tipo = ?',
+          [sesion.usuarioId, sesion.tipo],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else if (!row) {
+              reject(new Error(`No hay datos biométricos de tipo ${sesion.tipo} registrados para este usuario`));
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      // Desencriptar datos registrados
+      const caracteristicasRegistradas = await this.desencriptarDatosBiometricos(
+        datosRegistrados.datos_encriptados,
+        sesion.usuarioId
+      );
+      
+      // Procesar nuevos datos biométricos
+      const datosProcesados = await this.procesarDatosBiometricos(sesion.tipo, datos);
+      
+      // Comparar características
+      const resultado = await this.compararCaracteristicasBiometricas(
+        sesion.tipo,
+        caracteristicasRegistradas,
+        datosProcesados.caracteristicas
+      );
+      
+      // Determinar si la verificación fue exitosa
+      let verificacionExitosa = false;
+      let umbral;
+      
+      switch (sesion.tipo) {
+        case 'facial':
+          umbral = this.configuracion.umbralCoincidenciaFacial;
+          break;
+        case 'huella':
+          umbral = this.configuracion.umbralCoincidenciaHuella;
+          break;
+        case 'voz':
+          umbral = this.configuracion.umbralCoincidenciaVoz;
+          break;
+        default:
+          umbral = 0.8;
+      }
+      
+      verificacionExitosa = resultado.similitud >= umbral;
+      
+      // Actualizar estado de la sesión
+      sesion.verificado = verificacionExitosa;
+      
+      // Gestionar intentos fallidos
+      if (!verificacionExitosa) {
+        if (!this.intentosFallidos.has(sesion.usuarioId)) {
+          this.intentosFallidos.set(sesion.usuarioId, 0);
+        }
+        
+        const intentosFallidos = this.intentosFallidos.get(sesion.usuarioId) + 1;
+        this.intentosFallidos.set(sesion.usuarioId, intentosFallidos);
+        
+        // Verificar si se alcanzó el máximo de intentos
+        if (intentosFallidos >= this.configuracion.intentosMaximos) {
+          // Notificar bloqueo temporal
+          this.sistema.eventBus.publicar('sistema:alerta', {
+            tipo: 'bloqueo biométrico',
+            detalles: `Usuario ${sesion.usuarioId} bloqueado temporalmente por múltiples intentos fallidos de verificación biométrica`,
+            modulo: 'reconocimiento_biometrico'
+          });
+        }
+        
+        // Notificar intento fallido
+        if (sesion.tipo === 'facial') {
+          this.sistema.eventBus.publicar('reconocimiento:facial:fallido', {
+            usuario: sesion.usuarioId,
+            tipo: sesion.tipo,
+            intentos: intentosFallidos,
+            similitud: resultado.similitud,
+            umbral,
+            modulo: 'reconocimiento_biometrico'
+          });
+        }
+      } else {
+        // Reiniciar contador de intentos fallidos
+        this.intentosFallidos.delete(sesion.usuarioId);
+        
+        // Notificar verificación exitosa
+        if (sesion.tipo === 'facial') {
+          this.sistema.eventBus.publicar('reconocimiento:facial:exitoso', {
+            usuario: sesion.usuarioId,
+            tipo: sesion.tipo,
+            modulo: 'reconocimiento_biometrico'
+          });
+        }
+      }
+      
+      // Registrar resultado
+      logger.info(`Verificación biométrica ${verificacionExitosa ? 'exitosa' : 'fallida'}: ${sesion.tipo} (usuario ${sesion.usuarioId})`);
+      
+      return {
+        exito: verificacionExitosa,
+        tipo: sesion.tipo,
+        similitud: resultado.similitud,
+        umbral,
+        mensaje: verificacionExitosa ? 
+          'Verificación biométrica exitosa' : 
+          'Verificación biométrica fallida',
+        detalles: resultado.detalles
+      };
+    } catch (error) {
+      logger.error(`Error en verificación biométrica: ${error.message}`);
+      
+      // Incrementar contador de intentos fallidos
+      if (!this.intentosFallidos.has(sesion.usuarioId)) {
+        this.intentosFallidos.set(sesion.usuarioId, 0);
+      }
+      
+      const intentosFallidos = this.intentosFallidos.get(sesion.usuarioId) + 1;
+      this.intentosFallidos.set(sesion.usuarioId, intentosFallidos);
+      
+      throw error;
+    }
+  }
+  
+  async compararCaracteristicasBiometricas(tipo, caracteristicasRegistradas, caracteristicasNuevas) {
+    // Simulación de comparación de características biométricas
+    // En un sistema real, usaríamos algoritmos específicos según el tipo
+    
+    let similitud;
+    let detalles = {};
+    
+    switch (tipo) {
+      case 'facial':
+        // Simular comparación facial
+        similitud = Math.random() * 0.3 + 0.7; // 0.7 a 1.0 para simular
+        detalles = {
+          puntosCoincidentes: Math.floor(Math.random() * 20 + 80), // 80-100 puntos coincidentes
+          areaMayor: 'ojos'
+        };
+        break;
+        
+      case 'huella':
+        // Simular comparación de huella
+        similitud = Math.random() * 0.2 + 0.8; // 0.8 a 1.0 para simular
+        detalles = {
+          minucias: Math.floor(Math.random() * 15 + 35), // 35-50 minucias
+          areaMayor: 'centro'
+        };
+        break;
+        
+      case 'voz':
+        // Simular comparación de voz
+        similitud = Math.random() * 0.4 + 0.6; // 0.6 a 1.0 para simular
+        detalles = {
+          segmentos: Math.floor(Math.random() * 10 + 20), // 20-30 segmentos
+          frecuencia: 'media'
+        };
+        break;
+        
+      default:
+        throw new Error(`Tipo de comparación biométrica no soportado: ${tipo}`);
+    }
+    
+    // Pausa para simular procesamiento
+    await new Promise(resolve => setTimeout(resolve, 800));
+    
+    return {
+      similitud,
+      detalles
+    };
+  }
+  
+  async eliminarDatosBiometricos(usuarioId, tipo) {
+    try {
+      // Verificar si existen datos biométricos
+      const datosExistentes = await new Promise((resolve, reject) => {
+        this.sistema.db.get(
+          'SELECT id FROM datos_biometricos WHERE usuario_id = ? AND tipo = ?',
+          [usuarioId, tipo],
+          (err, row) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(row);
+            }
+          }
+        );
+      });
+      
+      if (!datosExistentes) {
+        throw new Error(`No hay datos biométricos de tipo ${tipo} registrados para este usuario`);
+      }
+      
+      // Eliminar datos biométricos
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          'DELETE FROM datos_biometricos WHERE usuario_id = ? AND tipo = ?',
+          [usuarioId, tipo],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Actualizar caché
+      if (this.usuariosRegistrados.has(usuarioId)) {
+        const metodos = this.usuariosRegistrados.get(usuarioId);
+        const indice = metodos.indexOf(tipo);
+        if (indice !== -1) {
+          metodos.splice(indice, 1);
+        }
+        
+        // Si no quedan métodos, eliminar usuario de la caché
+        if (metodos.length === 0) {
+          this.usuariosRegistrados.delete(usuarioId);
+        }
+      }
+      
+      logger.info(`Datos biométricos de tipo ${tipo} eliminados para usuario ${usuarioId}`);
+      
+      return {
+        exito: true,
+        mensaje: `Datos biométricos de tipo ${tipo} eliminados correctamente`
+      };
+    } catch (error) {
+      logger.error(`Error al eliminar datos biométricos: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  // Funciones de utilidad para procesar datos biométricos
+  
+  evaluarCalidadImagen(datos) {
+    // Simulación de evaluación de calidad de imagen facial
+    // En un sistema real, evaluaríamos iluminación, nitidez, orientación, etc.
+    return Math.random() * 0.3 + 0.7; // 0.7 a 1.0 para simular buena calidad
+  }
+  
+  evaluarCalidadHuella(datos) {
+    // Simulación de evaluación de calidad de imagen de huella
+    return Math.random() * 0.2 + 0.8; // 0.8 a 1.0 para simular buena calidad
+  }
+  
+  evaluarCalidadAudio(datos) {
+    // Simulación de evaluación de calidad de audio
+    return Math.random() * 0.4 + 0.6; // 0.6 a 1.0 para simular buena calidad
+  }
+  
+  simularExtraccionCaracteristicasFaciales(datos) {
+    // Simulación de extracción de características faciales
+    // En un sistema real, extraeríamos puntos de referencia, distancias, etc.
+    
+    // Generar vector de características simulado
+    const numCaracteristicas = 128; // Típico para embeddings faciales
+    const caracteristicas = new Array(numCaracteristicas);
+    
+    for (let i = 0; i < numCaracteristicas; i++) {
+      caracteristicas[i] = Math.random() * 2 - 1; // Valores entre -1 y 1
+    }
+    
+    // Normalizar vector
+    const magnitud = Math.sqrt(caracteristicas.reduce((sum, val) => sum + val * val, 0));
+    for (let i = 0; i < numCaracteristicas; i++) {
+      caracteristicas[i] /= magnitud;
+    }
+    
+    return caracteristicas;
+  }
+  
+  simularExtraccionCaracteristicasHuella(datos) {
+    // Simulación de extracción de características de huella
+    // En un sistema real, extraeríamos minucias, patrones, etc.
+    
+    // Generar datos simulados de minucias
+    const numMinucias = Math.floor(Math.random() * 20 + 30); // 30-50 minucias
+    const minucias = [];
+    
+    for (let i = 0; i < numMinucias; i++) {
+      minucias.push({
+        x: Math.random(),
+        y: Math.random(),
+        angulo: Math.random() * Math.PI * 2,
+        tipo: Math.random() > 0.5 ? 'terminación' : 'bifurcación'
+      });
+    }
+    
+    return {
+      minucias,
+      clase: ['arco', 'lazo', 'espiral'][Math.floor(Math.random() * 3)],
+      calidad: Math.random() * 0.2 + 0.8
+    };
+  }
+  
+  simularExtraccionCaracteristicasVoz(datos) {
+    // Simulación de extracción de características de voz
+    // En un sistema real, extraeríamos MFCC, pitch, formantes, etc.
+    
+    // Generar vector de características simulado
+    const numCaracteristicas = 64;
+    const caracteristicas = new Array(numCaracteristicas);
+    
+    for (let i = 0; i < numCaracteristicas; i++) {
+      caracteristicas[i] = Math.random();
+    }
+    
+    return {
+      mfcc: caracteristicas,
+      pitch: 100 + Math.random() * 100,
+      energia: Math.random(),
+      duracion: 1 + Math.random() * 3 // 1-4 segundos
+    };
+  }
+  
+  async obtenerMetodosBiometricosRegistrados(usuarioId) {
+    try {
+      // Consultar métodos biométricos registrados para el usuario
+      const registros = await new Promise((resolve, reject) => {
+        this.sistema.db.all(
+          `SELECT tipo, metadata, fecha_registro FROM datos_biometricos 
+           WHERE usuario_id = ?`,
+          [usuarioId],
+          (err, rows) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(rows);
+            }
+          }
+        );
+      });
+      
+      // Formatear respuesta
+      const metodos = registros.map(registro => {
+        let metadata = {};
+        try {
+          metadata = JSON.parse(registro.metadata);
+        } catch (error) {
+          logger.error(`Error al parsear metadata: ${error.message}`);
+        }
+        
+        return {
+          tipo: registro.tipo,
+          fechaRegistro: registro.fecha_registro,
+          calidad: metadata.calidad || 'no disponible'
+        };
+      });
+      
+      return metodos;
+    } catch (error) {
+      logger.error(`Error al obtener métodos biométricos registrados: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  configurar(opciones) {
+    // Actualizar configuración
+    for (const [clave, valor] of Object.entries(opciones)) {
+      if (clave in this.configuracion) {
+        this.configuracion[clave] = valor;
+      }
+    }
+    
+    logger.info('Configuración de reconocimiento biométrico actualizada');
+    return this.configuracion;
+  }
+  
+  obtenerEstadisticas() {
+    return {
+      usuariosRegistrados: this.usuariosRegistrados.size,
+      sesionesVerificacion: this.sesionesVerificacion.size,
+      modelosCargados: this.modelosCargados,
+      configuracion: {
+        umbralCoincidenciaFacial: this.configuracion.umbralCoincidenciaFacial,
+        umbralCoincidenciaHuella: this.configuracion.umbralCoincidenciaHuella,
+        umbralCoincidenciaVoz: this.configuracion.umbralCoincidenciaVoz,
+        fragmentacionDatos: this.configuracion.fragmentacionDatos,
+        verificacionLiveness: this.configuracion.verificacionLiveness
+      }
+    };
+  }
+  
+  async detener() {
+    // Limpiar sesiones
+    this.sesionesVerificacion.clear();
+    this.intentosFallidos.clear();
+    
+    // Descargar modelos de memoria si es necesario
+    this.modelosCargados.facial = false;
+    this.modelosCargados.huella = false;
+    this.modelosCargados.voz = false;
+    
+    this.activo = false;
+    logger.info(`${this.nombre} detenido`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = ReconocimientoBiometrico;

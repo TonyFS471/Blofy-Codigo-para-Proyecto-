@@ -1,0 +1,1171 @@
+// ========================================================
+// MÓDULO: BÓVEDA DE CONTRASEÑAS DINÁMICA
+// ========================================================
+
+class BovedaContrasenas {
+  constructor(sistema) {
+    this.sistema = sistema;
+    this.nombre = 'Bóveda de Contraseñas Dinámica';
+    this.activo = false;
+    this.configuracion = {
+      longitudMinima: 16,
+      longitudMaxima: 32,
+      incluirMayusculas: true,
+      incluirMinusculas: true,
+      incluirNumeros: true,
+      incluirSimbolos: true,
+      excluirSimilares: true, // excluir caracteres similares como 1, l, I, etc.
+      excluirAmbiguos: true, // excluir caracteres ambiguos como {}[]()'"`,;:
+      rotacionAutomatica: true,
+      diasRotacion: {
+        bajo: 90, // cada 90 días para servicios de baja importancia
+        medio: 60, // cada 60 días para servicios de importancia media
+        alto: 30, // cada 30 días para servicios críticos
+        critico: 15 // cada 15 días para servicios muy críticos
+      },
+      notificarCambios: true,
+      permitirExportacion: true,
+      algoritmoEncriptacion: 'aes-256-gcm',
+      prevenirReutilizacion: true,
+      historialContrasenasGuardadas: 5, // número de contraseñas históricas para evitar reutilización
+      verificarFiltradas: true, // verificar si contraseñas han sido filtradas en bases de datos públicas
+      categoriasDefecto: ['email', 'finanzas', 'trabajo', 'redes sociales', 'entretenimiento', 'otros']
+    };
+    this.contrasenasMaestra = new Map(); // Mapeo de userId -> hash contraseña maestra
+    this.sesionesActivas = new Map(); // Sesiones activas de usuarios autenticados
+  }
+  
+  async inicializar() {
+    // Inicializar base de datos si es necesario
+    await this.inicializarBaseDatos();
+    
+    // Activar el sistema
+    this.activo = true;
+    logger.info(`${this.nombre} inicializado`);
+    
+    // Iniciar procesos automáticos
+    this.iniciarProcesosAutomaticos();
+    
+    return true;
+  }
+  
+  async inicializarBaseDatos() {
+    // Verificar si la tabla de contraseñas ya está creada
+    // (debería haberse creado en la inicialización del sistema principal)
+    // En caso contrario, crearla
+    
+    // Por simplicidad, asumimos que la tabla ya existe
+    return true;
+  }
+  
+  iniciarProcesosAutomaticos() {
+    // Programar actualización automática de contraseñas
+    if (this.configuracion.rotacionAutomatica) {
+      // Verificar contraseñas que necesitan rotación una vez al día
+      setInterval(() => {
+        if (this.activo) {
+          this.actualizarContrasenasAutomaticas();
+        }
+      }, 86400000); // 24 horas
+    }
+  }
+  
+  async configurarContrasenasMaestra(usuarioId, contrasenaMaestra) {
+    try {
+      // Comprobar si ya existe una contraseña maestra
+      const contrasenaExistente = await this.verificarContrasenasMaestraExiste(usuarioId);
+      
+      if (contrasenaExistente) {
+        throw new Error('Ya existe una contraseña maestra para este usuario');
+      }
+      
+      // Generar salt y hash de la contraseña
+      const salt = crypto.randomBytes(16);
+      const hash = await this.hashContrasena(contrasenaMaestra, salt);
+      
+      // Guardar hash en la base de datos
+      // Nota: En un sistema real, esto debería estar en una tabla especial
+      await new Promise((resolve, reject) => {
+        this.sistema.db.run(
+          `INSERT INTO usuarios (id, password_hash) 
+           VALUES (?, ?) 
+           ON CONFLICT(id) DO UPDATE SET password_hash = excluded.password_hash`,
+          [usuarioId, `boveda:${salt.toString('hex')}:${hash}`],
+          function(err) {
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+      
+      // Guardar en memoria
+      this.contrasenasMaestra.set(usuarioId, {
+        salt: salt.toString('hex'),
+        hash
+      });
+      
+      logger.info(`Contraseña maestra configurada para usuario ${usuarioId}`);
+      
+      return true;
+    } catch (error) {
+      logger.error(`Error al configurar contraseña maestra: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async verificarContrasenasMaestraExiste(usuarioId) {
+    // Verificar si ya existe una contraseña maestra en la base de datos
+    return new Promise((resolve, reject) => {
+      this.sistema.db.get(
+        'SELECT password_hash FROM usuarios WHERE id = ?',
+        [usuarioId],
+        (err, row) => {
+          if (err) {
+            reject(err);
+          } else {
+            // Comprobar si existe y es una contraseña de la bóveda
+            resolve(row && row.password_hash && row.password_hash.startsWith('boveda:'));
+          }
+        }
+      );
+    });
+  }
+  
+  async verificarContrasenasMaestra(usuarioId, contrasenaMaestra) {
+    try {
+      // Obtener hash almacenado
+      let hashAlmacenado;
+      let saltHex;
+      
+      // Primero buscar en memoria para mayor rapidez
+      if (this.contrasenasMaestra.has(usuarioId)) {
+        const datos = this.contrasenasMaestra.get(usuarioId);
+        hashAlmacenado = datos.hash;
+        saltHex = datos.salt;
+      } else {
+        // Si no está en memoria, buscar en la base de datos
+        const usuario = await new Promise((resolve, reject) => {
+          this.sistema.db.get(
+            'SELECT password_hash FROM usuarios WHERE id = ?',
+            [usuarioId],
+            (err, row) => {
+              if (err) {
+                reject(err);
+              } else {
+                resolve(row);
+              }
+            }
+          );
+        });
+        
+        if (!usuario || !usuario.password_hash || !usuario.password_hash.startsWith('boveda:')) {
+          throw new Error('No se ha configurado una contraseña maestra para este usuario');
+        }
+        
+        // Extraer salt y hash
+        const partes = usuario.password_hash.split(':');
+        if (partes.length !== 3) {
+          throw new Error('Formato de contraseña maestra inválido');
+        }
+        
+        saltHex = partes[1];
+        hashAlmacenado = partes[2];
+        
+        // Guardar en memoria para futuras verificaciones
+        this.contrasenasMaestra.set(usuarioId, {
+          salt: saltHex,
+          hash: hashAlmacenado
+        });
+      }
+      
+      // Verificar contraseña
+      const salt = Buffer.from(saltHex, 'hex');
+      const hash = await this.hashContrasena(contrasenaMaestra, salt);
+      
+      const resultado = hash === hashAlmacenado;
+      
+      if (resultado) {
+        // Generar sesión para la bóveda
+        const sesionId = uuid.v4();
+        this.sesionesActivas.set(sesionId, {
+          usuarioId,
+          fechaCreacion: new Date().toISOString(),
+          fechaExpiracion: new Date(Date.now() + 30 * 60 * 1000).toISOString() // 30 minutos
+        });
+        
+        logger.info(`Contraseña maestra verificada correctamente para usuario ${usuarioId}`);
+        
+        return {
+          exito: true,
+          sesionId
+        };
+      } else {
+        logger.warn(`Intento fallido de verificación de contraseña maestra para usuario ${usuarioId}`);
+        
+        return {
+          exito: false,
+          mensaje: 'Contraseña maestra incorrecta'
+        };
+      }
+    } catch (error) {
+      logger.error(`Error al verificar contraseña maestra: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async hashContrasena(contrasena, salt) {
+    return new Promise((resolve, reject) => {
+      crypto.pbkdf2(contrasena, salt, 100000, 64, 'sha512', (err, derivedKey) => {
+        if (err) {
+          reject(err);
+        } else {
+          resolve(derivedKey.toString('hex'));
+        }
+      });
+    });
+  }
+  
+  verificarSesionActiva(sesionId) {
+    if (!this.sesionesActivas.has(sesionId)) {
+      return false;
+    }
+    
+    const sesion = this.sesionesActivas.get(sesionId);
+    const fechaExpiracion = new Date(sesion.fechaExpiracion);
+    
+    if (new Date() > fechaExpiracion) {
+      // Sesión expirada, eliminarla
+      this.sesionesActivas.delete(sesionId);
+      return false;
+    }
+    
+    // Renovar sesión
+    sesion.fechaExpiracion = new Date(Date.now() + 30 * 60 * 1000).toISOString(); // 30 minutos
+    
+    return sesion.usuarioId;
+  }
+  
+  cerrarSesion(sesionId) {
+    if (this.sesionesActivas.has(sesionId)) {
+      this.sesionesActivas.delete(sesionId);
+      logger.info(`Sesión de bóveda ${sesionId} cerrada correctamente`);
+      return true;
+    }
+    
+    return false;
+  }
+  
+  async agregarContrasena(sesionId, datosContrasena) {
+    // Verificar sesión
+    const usuarioId = this.verificarSesionActiva(sesionId);
+    if (!usuarioId) {
+      throw new Error('Sesión inválida o expirada');
+    }
+    
+    // Validar datos necesarios
+    const camposNecesarios = ['servicio', 'usuario', 'contrasena'];
+    for (const campo of camposNecesarios) {
+      if (!(campo in datosContrasena)) {
+        throw new Error(`El campo '${campo}' es requerido`);
+      }
+    }
+    
+    // Generar ID único
+    const contrasenaId = uuid.v4();
+    
+    // Configurar otros datos
+    const ahora = new Date().toISOString();
+    const categoria = datosContrasena.categoria || 'otros';
+    const notas = datosContrasena.notas || '';
+    const nivelImportancia = datosContrasena.nivelImportancia || 'medio';
+    
+    // Determinar próxima fecha de rotación según nivel de importancia
+    const diasRotacion = this.configuracion.diasRotacion[nivelImportancia] || 60;
+    const fechaRotacion = new Date();
+    fechaRotacion.setDate(fechaRotacion.getDate() + diasRotacion);
+    
+    // Encriptar contraseña
+    const contrasenaEncriptada = await this.encriptarContrasena(
+      datosContrasena.contrasena,
+      usuarioId
+    );
+    
+    // Guardar en la base de datos
+    await new Promise((resolve, reject) => {
+      this.sistema.db.run(
+        `INSERT INTO contrasenas
+         (id, usuario_id, servicio, nombre_usuario, password_encriptada,
+          fecha_creacion, ultima_actualizacion, categoria, notas)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          contrasenaId,
+          usuarioId,
+          datosContrasena.servicio,
+          datosContrasena.usuario,
+          contrasenaEncriptada,
+          ahora,
+          ahora,
+          categoria,
+          notas
+        ],
+        function(err) {
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        }
+      );
+    });
+    
+    // Notificar
+    this.sistema.eventBus.publicar('boveda:contrasena:creada', {
+      contrasenaId,
+      usuarioId,
+      servicio: datosContrasena.servicio,
+      fechaCreacion: ahora,
+      categoria,
+      nivelImportancia,
+      fechaRotacion: fechaRotacion.toISOString(),
+      modulo: 'boveda_contrasenas'
+    });
+    
+    logger.info(`Contraseña creada para servicio ${datosContrasena.servicio} (usuario ${usuarioId})`);
+    
+    return {
+      id: contrasenaId,
+      servicio: datosContrasena.servicio,
+      usuario: datosContrasena.usuario,
+      fechaCreacion: ahora,
+      fechaActualizacion: ahora,
+      categoria,
+      fechaRotacion: fechaRotacion.toISOString()
+    };
+  }
+  
+  async encriptarContrasena(contrasena, usuarioId) {
+    try {
+      // Obtener datos de la contraseña maestra
+      if (!this.contrasenasMaestra.has(usuarioId)) {
+        // Buscar en la base de datos
+        const usuario = await new Promise((resolve, reject) => {
+          this.sistema.db.get(
+            'SELECT password_hash FROM usuarios WHERE id = ?',
+            [usuarioId],
+            (err, row) => {
+              if (err) {
+                reject(err);
+              } else {
+                resolve(row);
+              }
+            }
+          );
+        });
+        
+        if (!usuario || !usuario.password_hash || !usuario.password_hash.startsWith('boveda:')) {
+          throw new Error('No se ha configurado una contraseña maestra para este usuario');
+        }
+        
+        // Extraer salt
+        const partes = usuario.password_hash.split(':');
+        if (partes.length !== 3) {
+          throw new Error('Formato de contraseña maestra inválido');
+        }
+        
+        const saltHex = partes[1];
+        const hash = partes[2];
+        
+        // Guardar en memoria
+        this.contrasenasMaestra.set(usuarioId, {
+          salt: saltHex,
+          hash
+        });
+      }
+      
+      // Obtener salt de la contraseña maestra
+      const datosMaestra = this.contrasenasMaestra.get(usuarioId);
+      const salt = Buffer.from(datosMaestra.salt, 'hex');
+      
+      // Generar clave de encriptación a partir del salt y un secreto de aplicación
+      const clave = crypto.scryptSync(
+        `${datosMaestra.hash.substring(0, 32)}:${process.env.APP_SECRET || 'blofy_defender_secret'}`,
+        salt,
+        32 // longitud de clave en bytes
+      );
+      
+      // Generar IV aleatorio
+      const iv = crypto.randomBytes(16);
+      
+      // Crear cipher
+      const cipher = crypto.createCipheriv(
+        this.configuracion.algoritmoEncriptacion,
+        clave,
+        iv
+      );
+      
+      // Encriptar
+      let encriptado = cipher.update(contrasena, 'utf8', 'hex');
+      encriptado += cipher.final('hex');
+      
+      // Obtener tag de autenticación (si se usa un modo GCM)
+      let authTag = '';
+      if (this.configuracion.algoritmoEncriptacion.includes('gcm')) {
+        authTag = cipher.getAuthTag().toString('hex');
+      }
+      
+      // Formato: iv:authTag:encriptado
+      return `${iv.toString('hex')}:${authTag}:${encriptado}`;
+    } catch (error) {
+      logger.error(`Error al encriptar contraseña: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async desencriptarContrasena(contrasenaEncriptada, usuarioId) {
+    try {
+      // Verificar formato
+      const partes = contrasenaEncriptada.split(':');
+      if (partes.length !== 3) {
+        throw new Error('Formato de contraseña encriptada inválido');
+      }
+      
+      const [ivHex, authTagHex, encriptado] = partes;
+      
+      // Obtener datos de la contraseña maestra
+      if (!this.contrasenasMaestra.has(usuarioId)) {
+        // Buscar en la base de datos
+        const usuario = await new Promise((resolve, reject) => {
+          this.sistema.db.get(
+            'SELECT password_hash FROM usuarios WHERE id = ?',
+            [usuarioId],
+            (err, row) => {
+              if (err) {
+                reject(err);
+              } else {
+                resolve(row);
+              }
+            }
+          );
+        });
+        
+        if (!usuario || !usuario.password_hash || !usuario.password_hash.startsWith('boveda:')) {
+          throw new Error('No se ha configurado una contraseña maestra para este usuario');
+        }
+        
+        // Extraer salt
+        const partes = usuario.password_hash.split(':');
+        if (partes.length !== 3) {
+          throw new Error('Formato de contraseña maestra inválido');
+        }
+        
+        const saltHex = partes[1];
+        const hash = partes[2];
+        
+        // Guardar en memoria
+        this.contrasenasMaestra.set(usuarioId, {
+          salt: saltHex,
+          hash
+        });
+      }
+      
+      // Obtener salt de la contraseña maestra
+      const datosMaestra = this.contrasenasMaestra.get(usuarioId);
+      const salt = Buffer.from(datosMaestra.salt, 'hex');
+      
+      // Generar clave de encriptación a partir del salt y un secreto de aplicación
+      const clave = crypto.scryptSync(
+        `${datosMaestra.hash.substring(0, 32)}:${process.env.APP_SECRET || 'blofy_defender_secret'}`,
+        salt,
+        32 // longitud de clave en bytes
+      );
+      
+      // Convertir IV y authTag a Buffer
+      const iv = Buffer.from(ivHex, 'hex');
+      const authTag = Buffer.from(authTagHex, 'hex');
+      
+      // Crear decipher
+      const decipher = crypto.createDecipheriv(
+        this.configuracion.algoritmoEncriptacion,
+        clave,
+        iv
+      );
+      
+      // Establecer authTag si se usa un modo GCM
+      if (this.configuracion.algoritmoEncriptacion.includes('gcm')) {
+        decipher.setAuthTag(authTag);
+      }
+      
+      // Desencriptar
+      let desencriptado = decipher.update(encriptado, 'hex', 'utf8');
+      desencriptado += decipher.final('utf8');
+      
+      return desencriptado;
+    } catch (error) {
+      logger.error(`Error al desencriptar contraseña: ${error.message}`);
+      throw error;
+    }
+  }
+  
+  async obtenerContrasenas(sesionId) {
+    // Verificar sesión
+    const usuarioId = this.verificarSesionActiva(sesionId);
+    if (!usuarioId) {
+      throw new Error('Sesión inválida o expirada');
+    }
+    
+    // Obtener contraseñas de la base de datos
+    const contrasenas = await new Promise((resolve, reject) => {
+      this.sistema.db.all(
+        `SELECT id, servicio, nombre_usuario, fecha_creacion, ultima_actualizacion, categoria, notas 
+         FROM contrasenas 
+         WHERE usuario_id = ? 
+         ORDER BY servicio ASC`,
+        [usuarioId],
+        (err, rows) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve(rows);
+          }
+        }
+      );
+    });
+    
+    return contrasenas;
+  }
+  
+  async obtenerContrasena(sesionId, contrasenaId) {
+    // Verificar sesión
+    const usuarioId = this.verificarSesionActiva(sesionId);
+    if (!usuarioId) {
+      throw new Error('Sesión inválida o expirada');
+    }
+    
+    // Obtener contraseña de la base de datos
+    const contrasena = await new Promise((resolve, reject) => {
+      this.sistema.db.get(
+        `SELECT * FROM contrasenas WHERE id = ? AND usuario_id = ?`,
+        [contrasenaId, usuarioId],
+        (err, row) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve(row);
+          }
+        }
+      );
+    });
+    
+    if (!contrasena) {
+      throw new Error('Contraseña no encontrada');
+    }
+    
+    // Desencriptar contraseña
+    const contrasenaDesencriptada = await this.desencriptarContrasena(
+      contrasena.password_encriptada,
+      usuarioId
+    );
+    
+    // Preparar respuesta (sin incluir la contraseña encriptada)
+    const resultado = { ...contrasena };
+    delete resultado.password_encriptada;
+    resultado.contrasena = contrasenaDesencriptada;
+    
+    return resultado;
+  }
+  
+  async actualizarContrasena(sesionId, contrasenaId, nuevosValores) {
+    // Verificar sesión
+    const usuarioId = this.verificarSesionActiva(sesionId);
+    if (!usuarioId) {
+      throw new Error('Sesión inválida o expirada');
+    }
+    
+    // Verificar si la contraseña existe y pertenece al usuario
+    const contrasenaExistente = await new Promise((resolve, reject) => {
+      this.sistema.db.get(
+        `SELECT * FROM contrasenas WHERE id = ? AND usuario_id = ?`,
+        [contrasenaId, usuarioId],
+        (err, row) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve(row);
+          }
+        }
+      );
+    });
+    
+    if (!contrasenaExistente) {
+      throw new Error('Contraseña no encontrada');
+    }
+    
+    // Preparar valores a actualizar
+    const actualizaciones = {};
+    const camposPermitidos = ['servicio', 'nombre_usuario', 'contrasena', 'categoria', 'notas'];
+    
+    for (const campo of camposPermitidos) {
+      if (campo in nuevosValores) {
+        actualizaciones[campo] = nuevosValores[campo];
+      }
+    }
+    
+    if (Object.keys(actualizaciones).length === 0) {
+      throw new Error('No hay campos válidos para actualizar');
+    }
+    
+    // Verificar si la contraseña ha cambiado
+    let contrasenaEncriptada = contrasenaExistente.password_encriptada;
+    
+    if ('contrasena' in actualizaciones) {
+      // Si estamos actualizando la contraseña
+      contrasenaEncriptada = await this.encriptarContrasena(
+        actualizaciones.contrasena,
+        usuarioId
+      );
+      
+      // Verificar si la contraseña ya ha sido utilizada
+      if (this.configuracion.prevenirReutilizacion) {
+        // Aquí implementaríamos la lógica para verificar el historial de contraseñas
+        // Simplificado por ahora
+      }
+    }
+    
+    // Construir consulta SQL
+    let sql = 'UPDATE contrasenas SET ultima_actualizacion = ?';
+    const params = [new Date().toISOString()];
+    
+    if ('servicio' in actualizaciones) {
+      sql += ', servicio = ?';
+      params.push(actualizaciones.servicio);
+    }
+    
+    if ('nombre_usuario' in actualizaciones) {
+      sql += ', nombre_usuario = ?';
+      params.push(actualizaciones.nombre_usuario);
+    }
+    
+    if ('contrasena' in actualizaciones) {
+      sql += ', password_encriptada = ?';
+      params.push(contrasenaEncriptada);
+    }
+    
+    if ('categoria' in actualizaciones) {
+      sql += ', categoria = ?';
+      params.push(actualizaciones.categoria);
+    }
+    
+    if ('notas' in actualizaciones) {
+      sql += ', notas = ?';
+      params.push(actualizaciones.notas);
+    }
+    
+    sql += ' WHERE id = ? AND usuario_id = ?';
+    params.push(contrasenaId, usuarioId);
+    
+    // Ejecutar actualización
+    await new Promise((resolve, reject) => {
+      this.sistema.db.run(sql, params, function(err) {
+        if (err) {
+          reject(err);
+        } else {
+          resolve();
+        }
+      });
+    });
+    
+    // Notificar actualización
+    this.sistema.eventBus.publicar('boveda:contrasena:actualizada', {
+      contrasenaId,
+      usuarioId,
+      servicio: actualizaciones.servicio || contrasenaExistente.servicio,
+      fechaActualizacion: new Date().toISOString(),
+      cambioContrasena: 'contrasena' in actualizaciones,
+      modulo: 'boveda_contrasenas'
+    });
+    
+    logger.info(`Contraseña actualizada para servicio ${actualizaciones.servicio || contrasenaExistente.servicio}`);
+    
+    return {
+      exito: true,
+      mensaje: 'Contraseña actualizada correctamente'
+    };
+  }
+  
+  async eliminarContrasena(sesionId, contrasenaId) {
+    // Verificar sesión
+    const usuarioId = this.verificarSesionActiva(sesionId);
+    if (!usuarioId) {
+      throw new Error('Sesión inválida o expirada');
+    }
+    
+    // Verificar si la contraseña existe y pertenece al usuario
+    const contrasenaExistente = await new Promise((resolve, reject) => {
+      this.sistema.db.get(
+        `SELECT * FROM contrasenas WHERE id = ? AND usuario_id = ?`,
+        [contrasenaId, usuarioId],
+        (err, row) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve(row);
+          }
+        }
+      );
+    });
+    
+    if (!contrasenaExistente) {
+      throw new Error('Contraseña no encontrada');
+    }
+    
+    // Eliminar contraseña
+    await new Promise((resolve, reject) => {
+      this.sistema.db.run(
+        'DELETE FROM contrasenas WHERE id = ? AND usuario_id = ?',
+        [contrasenaId, usuarioId],
+        function(err) {
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        }
+      );
+    });
+    
+    logger.info(`Contraseña eliminada para servicio ${contrasenaExistente.servicio}`);
+    
+    return {
+      exito: true,
+      mensaje: 'Contraseña eliminada correctamente'
+    };
+  }
+  
+  generarContrasenaSegura() {
+    // Configurar sets de caracteres según la configuración
+    let caracteres = '';
+    
+    if (this.configuracion.incluirMinusculas) {
+      caracteres += 'abcdefghijklmnopqrstuvwxyz';
+    }
+    
+    if (this.configuracion.incluirMayusculas) {
+      caracteres += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    }
+    
+    if (this.configuracion.incluirNumeros) {
+      caracteres += '0123456789';
+    }
+    
+    if (this.configuracion.incluirSimbolos) {
+      caracteres += '!@#$%^&*()_+~`|}{[]:;?><,./-=';
+    }
+    
+    if (this.configuracion.excluirSimilares) {
+      // Eliminar caracteres similares
+      caracteres = caracteres
+        .replace(/[ilLI|`1oO0]/g, ''); // i, l, L, I, |, `, 1, o, O, 0
+    }
+    
+    if (this.configuracion.excluirAmbiguos) {
+      // Eliminar caracteres ambiguos
+      caracteres = caracteres
+        .replace(/[{}[\]()<>'"~,;:]/g, '');
+    }
+    
+    if (caracteres.length === 0) {
+      // Si no hay caracteres disponibles, usar configuración segura por defecto
+      caracteres = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*_+-=';
+    }
+    
+    // Determinar longitud aleatoria dentro del rango configurado
+    const longitud = this.configuracion.longitudMinima + 
+      Math.floor(Math.random() * (this.configuracion.longitudMaxima - this.configuracion.longitudMinima + 1));
+    
+    // Generar contraseña
+    let contrasena = '';
+    const longCaracteres = caracteres.length;
+    
+    for (let i = 0; i < longitud; i++) {
+      // Usar crypto.randomInt para mayor seguridad
+      const indice = crypto.randomInt(0, longCaracteres);
+      contrasena += caracteres.charAt(indice);
+    }
+    
+    // Verificar que la contraseña cumple con los requisitos mínimos
+    const tieneMinuscula = /[a-z]/.test(contrasena);
+    const tieneMayuscula = /[A-Z]/.test(contrasena);
+    const tieneNumero = /[0-9]/.test(contrasena);
+    const tieneSimbolo = /[^a-zA-Z0-9]/.test(contrasena);
+    
+    // Si falta algún requisito, regenerar
+    if ((this.configuracion.incluirMinusculas && !tieneMinuscula) ||
+        (this.configuracion.incluirMayusculas && !tieneMayuscula) ||
+        (this.configuracion.incluirNumeros && !tieneNumero) ||
+        (this.configuracion.incluirSimbolos && !tieneSimbolo)) {
+      return this.generarContrasenaSegura();
+    }
+    
+    return contrasena;
+  }
+  
+  async actualizarContrasenasAutomaticas() {
+    if (!this.activo || !this.configuracion.rotacionAutomatica) {
+      return;
+    }
+    
+    logger.info('Iniciando actualización automática de contraseñas...');
+    
+    try {
+      // Obtener todas las contraseñas que necesitan actualización
+      const ahora = new Date();
+      
+      // Simular búsqueda de contraseñas a actualizar basado en fechas
+      // En un sistema real, tendríamos una columna fecha_proxima_actualizacion
+      
+      // Para cada nivel de importancia
+      for (const [nivel, dias] of Object.entries(this.configuracion.diasRotacion)) {
+        const fechaLimite = new Date();
+        fechaLimite.setDate(fechaLimite.getDate() - dias);
+        
+        // Obtener contraseñas desactualizadas para este nivel
+        const contrasenas = await new Promise((resolve, reject) => {
+          this.sistema.db.all(
+            `SELECT c.id, c.usuario_id, c.servicio, c.nombre_usuario, c.password_encriptada, 
+                    c.ultima_actualizacion, u.usuario as nombre_usuario_sistema
+             FROM contrasenas c
+             JOIN usuarios u ON c.usuario_id = u.id
+             WHERE c.ultima_actualizacion < ?
+             ORDER BY c.ultima_actualizacion ASC`,
+            [fechaLimite.toISOString()],
+            (err, rows) => {
+              if (err) {
+                reject(err);
+              } else {
+                resolve(rows);
+              }
+            }
+          );
+        });
+        
+        // Procesar cada contraseña
+        for (const contrasena of contrasenas) {
+          // Generar nueva contraseña
+          const nuevaContrasena = this.generarContrasenaSegura();
+          
+          // Encriptar nueva contraseña
+          const contrasenaEncriptada = await this.encriptarContrasena(
+            nuevaContrasena,
+            contrasena.usuario_id
+          );
+          
+          // Actualizar en la base de datos
+          await new Promise((resolve, reject) => {
+            this.sistema.db.run(
+              `UPDATE contrasenas 
+               SET password_encriptada = ?, ultima_actualizacion = ?
+               WHERE id = ? AND usuario_id = ?`,
+              [
+                contrasenaEncriptada,
+                new Date().toISOString(),
+                contrasena.id,
+                contrasena.usuario_id
+              ],
+              function(err) {
+                if (err) {
+                  reject(err);
+                } else {
+                  resolve();
+                }
+              }
+            );
+          });
+          
+          logger.info(`Contraseña actualizada automáticamente para servicio ${contrasena.servicio} (usuario ${contrasena.nombre_usuario_sistema})`);
+          
+          // Notificar actualización
+          if (this.configuracion.notificarCambios) {
+            this.sistema.eventBus.publicar('boveda:contrasena:actualizada', {
+              contrasenaId: contrasena.id,
+              usuarioId: contrasena.usuario_id,
+              servicio: contrasena.servicio,
+              fechaActualizacion: new Date().toISOString(),
+              cambioContrasena: true,
+              rotacionAutomatica: true,
+              modulo: 'boveda_contrasenas'
+            });
+            
+            // En un sistema real, aquí enviaríamos una notificación al usuario
+          }
+        }
+        
+        logger.info(`Se actualizaron ${contrasenas.length} contraseñas de nivel ${nivel}`);
+      }
+      
+      logger.info('Actualización automática de contraseñas completada');
+    } catch (error) {
+      logger.error(`Error en actualización automática de contraseñas: ${error.message}`);
+    }
+  }
+  
+  async exportarContrasenas(sesionId, formatoExportacion = 'json') {
+    // Verificar si está permitida la exportación
+    if (!this.configuracion.permitirExportacion) {
+      throw new Error('La exportación de contraseñas no está permitida según la configuración');
+    }
+    
+    // Verificar sesión
+    const usuarioId = this.verificarSesionActiva(sesionId);
+    if (!usuarioId) {
+      throw new Error('Sesión inválida o expirada');
+    }
+    
+    // Obtener todas las contraseñas del usuario
+    const contrasenas = await new Promise((resolve, reject) => {
+      this.sistema.db.all(
+        `SELECT * FROM contrasenas WHERE usuario_id = ?`,
+        [usuarioId],
+        (err, rows) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve(rows);
+          }
+        }
+      );
+    });
+    
+    // Desencriptar contraseñas
+    const contrasenasDesencriptadas = [];
+    
+    for (const contrasena of contrasenas) {
+      try {
+        const contrasenaDesencriptada = await this.desencriptarContrasena(
+          contrasena.password_encriptada,
+          usuarioId
+        );
+        
+        contrasenasDesencriptadas.push({
+          servicio: contrasena.servicio,
+          usuario: contrasena.nombre_usuario,
+          contrasena: contrasenaDesencriptada,
+          url: '', // En un sistema real, podríamos almacenar la URL del servicio
+          notas: contrasena.notas,
+          categoria: contrasena.categoria,
+          fecha_creacion: contrasena.fecha_creacion,
+          ultima_actualizacion: contrasena.ultima_actualizacion
+        });
+      } catch (error) {
+        logger.error(`Error al desencriptar contraseña para exportación: ${error.message}`);
+        // Continuar con las siguientes contraseñas
+      }
+    }
+    
+    // Formatear según el formato solicitado
+    if (formatoExportacion === 'json') {
+      return JSON.stringify(contrasenasDesencriptadas, null, 2);
+    } else if (formatoExportacion === 'csv') {
+      // Crear CSV
+      const campos = ['servicio', 'usuario', 'contrasena', 'url', 'notas', 'categoria', 'fecha_creacion', 'ultima_actualizacion'];
+      let csv = campos.join(',') + '\n';
+      
+      for (const c of contrasenasDesencriptadas) {
+        const valores = campos.map(campo => {
+          // Escapar comillas y poner entre comillas
+          const valor = c[campo] !== undefined ? String(c[campo]) : '';
+          return `"${valor.replace(/"/g, '""')}"`;
+        });
+        
+        csv += valores.join(',') + '\n';
+      }
+      
+      return csv;
+    } else {
+      throw new Error(`Formato de exportación no soportado: ${formatoExportacion}`);
+    }
+  }
+  
+  async importarContrasenas(sesionId, datos, formatoImportacion = 'json') {
+    // Verificar sesión
+    const usuarioId = this.verificarSesionActiva(sesionId);
+    if (!usuarioId) {
+      throw new Error('Sesión inválida o expirada');
+    }
+    
+    let contrasenasAImportar = [];
+    
+    // Parsear datos según formato
+    if (formatoImportacion === 'json') {
+      try {
+        contrasenasAImportar = JSON.parse(datos);
+        
+        if (!Array.isArray(contrasenasAImportar)) {
+          throw new Error('El formato JSON debe ser un array de contraseñas');
+        }
+      } catch (error) {
+        throw new Error(`Error al parsear JSON: ${error.message}`);
+      }
+    } else if (formatoImportacion === 'csv') {
+      // Parsear CSV (simplificado)
+      const lineas = datos.split('\n');
+      
+      if (lineas.length < 2) {
+        throw new Error('CSV inválido o vacío');
+      }
+      
+      // Obtener nombres de campos desde la primera línea
+      const campos = lineas[0].split(',').map(c => c.trim().toLowerCase());
+      
+      // Indices de campos importantes
+      const indiceServicio = campos.indexOf('servicio');
+      const indiceUsuario = campos.indexOf('usuario');
+      const indiceContrasena = campos.indexOf('contrasena');
+      
+      if (indiceServicio === -1 || indiceUsuario === -1 || indiceContrasena === -1) {
+        throw new Error('CSV debe incluir al menos los campos servicio, usuario y contrasena');
+      }
+      
+      // Procesar cada línea
+      for (let i = 1; i < lineas.length; i++) {
+        const linea = lineas[i].trim();
+        if (!linea) continue;
+        
+        // Parseo simple de CSV (no maneja correctamente campos con comas o saltos de línea)
+        const valores = linea.split(',');
+        
+        // Si la línea tiene el número correcto de campos
+        if (valores.length >= Math.max(indiceServicio, indiceUsuario, indiceContrasena) + 1) {
+          contrasenasAImportar.push({
+            servicio: valores[indiceServicio].trim(),
+            usuario: valores[indiceUsuario].trim(),
+            contrasena: valores[indiceContrasena].trim(),
+            categoria: campos.indexOf('categoria') !== -1 ? valores[campos.indexOf('categoria')].trim() : 'importado',
+            notas: campos.indexOf('notas') !== -1 ? valores[campos.indexOf('notas')].trim() : '',
+          });
+        }
+      }
+    } else {
+      throw new Error(`Formato de importación no soportado: ${formatoImportacion}`);
+    }
+    
+    // Importar contraseñas
+    const resultados = {
+      total: contrasenasAImportar.length,
+      importadas: 0,
+      errores: 0,
+      detalles: []
+    };
+    
+    for (const contrasena of contrasenasAImportar) {
+      try {
+        // Verificar campos mínimos
+        if (!contrasena.servicio || !contrasena.usuario || !contrasena.contrasena) {
+          throw new Error('Faltan campos requeridos');
+        }
+        
+        // Encriptar contraseña
+        const contrasenaEncriptada = await this.encriptarContrasena(
+          contrasena.contrasena,
+          usuarioId
+        );
+        
+        // Insertar en la base de datos
+        const contrasenaId = uuid.v4();
+        const ahora = new Date().toISOString();
+        
+        await new Promise((resolve, reject) => {
+          this.sistema.db.run(
+            `INSERT INTO contrasenas
+             (id, usuario_id, servicio, nombre_usuario, password_encriptada,
+              fecha_creacion, ultima_actualizacion, categoria, notas)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              contrasenaId,
+              usuarioId,
+              contrasena.servicio,
+              contrasena.usuario,
+              contrasenaEncriptada,
+              ahora,
+              ahora,
+              contrasena.categoria || 'importado',
+              contrasena.notas || ''
+            ],
+            function(err) {
+              if (err) {
+                reject(err);
+              } else {
+                resolve();
+              }
+            }
+          );
+        });
+        
+        resultados.importadas++;
+        resultados.detalles.push({
+          servicio: contrasena.servicio,
+          usuario: contrasena.usuario,
+          resultado: 'éxito'
+        });
+      } catch (error) {
+        resultados.errores++;
+        resultados.detalles.push({
+          servicio: contrasena.servicio || 'desconocido',
+          usuario: contrasena.usuario || 'desconocido',
+          resultado: 'error',
+          mensaje: error.message
+        });
+      }
+    }
+    
+    logger.info(`Importación de contraseñas: ${resultados.importadas} exitosas, ${resultados.errores} errores de un total de ${resultados.total}`);
+    
+    return resultados;
+  }
+  
+  configurar(opciones) {
+    // Actualizar configuración
+    for (const [clave, valor] of Object.entries(opciones)) {
+      if (clave in this.configuracion) {
+        this.configuracion[clave] = valor;
+      }
+    }
+    
+    // Validar configuración
+    if (this.configuracion.longitudMaxima < this.configuracion.longitudMinima) {
+      this.configuracion.longitudMaxima = this.configuracion.longitudMinima;
+    }
+    
+    if (this.configuracion.longitudMinima < 8) {
+      logger.warn('Longitud mínima de contraseña debería ser al menos 8 caracteres');
+      this.configuracion.longitudMinima = 8;
+    }
+    
+    logger.info('Configuración de bóveda de contraseñas actualizada');
+    return this.configuracion;
+  }
+  
+  obtenerEstadisticas() {
+    // En un sistema real, consultaríamos la base de datos para estas estadísticas
+    return {
+      configuracion: this.configuracion,
+      contrasenasMaestra: this.contrasenasMaestra.size,
+      sesionesActivas: this.sesionesActivas.size,
+      rotacionAutomatica: this.configuracion.rotacionAutomatica
+    };
+  }
+  
+  async detener() {
+    // Limpiar sesiones activas
+    this.sesionesActivas.clear();
+    
+    this.activo = false;
+    logger.info(`${this.nombre} detenido`);
+    return true;
+  }
+}
+
+// Exportar la clase
+module.exports = BovedaDeContraseñasDinamica;
